@@ -2,30 +2,85 @@
 
 Built for **DevFest Pakistan 2026 Buildathon (Agents of Change)**.
 
-## Stack
-- **Frontend:** React (Vite + TypeScript + Tailwind CSS)
-- **Backend:** Python FastAPI + `google-genai` (Gemini 2.5 Flash)
-- **Database & Storage:** Supabase (Postgres + `meal-images` Storage bucket)
-- **Deployment:** Google Cloud Run (backend) + Firebase Hosting / Vercel (frontend)
+Khuraak AI is a multimodal Pakistani nutrition diary, deficiency radar, and *Ghar Ka Khana* weekly meal planner powered by Gemini and Supabase.
+
+## Key Features
+
+- **7-Day Heatmap & Deficiency Radar (`NutrientDashboard`):** Visualizes daily calories, macros (protein, carbs, fat), and key Desi micronutrients (fiber, iron, calcium, vitamin D) against your targets. Click any low/red cell to ask the Gap Analyst agent for local fixes, or use **Fix My Remaining Macros**.
+- **Multimodal Meal Logger (`MealLogger`):** Upload a meal photo, type in Roman Urdu or English, or record an Urdu voice note. Review AI-detected items with Oil & Portion Clarifier chips and inline portion sliders before saving.
+- **Weekly Meal Log (`WeeklyMealLog`):** View your 7-day meal history grouped by day with itemized macro/nutrient breakdowns and meal deletion.
+- **Weekly Planner (`WeeklyPlanner`):** Generate a 7-day *Ghar Ka Khana* plan tailored to your PKR budget and cooking days per week, complete with leftover batching, 1-click **Smart Swap**, and a categorized **PKR Grocery List**.
+- **Goals & Taste Memory (`ProfileSettings`):** Customize daily calorie, macro, and micronutrient targets along with long-term dietary constraints (e.g. `No beef`, `Home-cooked preferred`).
+- **One-Click Demo Seeding:** Click **Load Demo Week** in the header to seed 7 days of realistic Pakistani meals into Supabase.
+
+## Tech Stack
+
+- **Frontend:** React 19, TypeScript, Vite 6, Tailwind CSS v4, Lucide Icons
+- **Backend:** Python 3.13, FastAPI, Pydantic, `google-genai` (`gemini-2.5-flash` by default)
+- **Database & Storage:** Supabase (Postgres + `meal-images` public Storage bucket)
+- **Containerization / Deployment:** Dockerfiles for Google Cloud Run (`backend/Dockerfile`, `frontend/Dockerfile`) + Firebase Hosting / Vercel
+
+## Project Structure
+
+```text
+├── backend/
+│   ├── app/
+│   │   ├── agents/        # Gemini agents (meal_analyzer, gap_analyst, meal_planner)
+│   │   ├── routers/       # FastAPI routers (meals, analytics, planner, profile, demo)
+│   │   ├── config.py      # Environment settings
+│   │   ├── db.py          # Supabase client
+│   │   ├── main.py        # FastAPI app & /health endpoint
+│   │   └── schemas.py     # Pydantic request/response models
+│   ├── tests/
+│   │   └── test_smoke.py  # Pytest smoke & unit tests
+│   ├── Dockerfile
+│   └── requirements.txt
+├── frontend/
+│   ├── src/
+│   │   ├── components/    # NutrientDashboard, WeeklyMealLog, MealLogger, WeeklyPlanner, ProfileSettings
+│   │   ├── lib/           # API client & TypeScript types
+│   │   └── App.tsx
+│   ├── Dockerfile
+│   └── package.json
+└── supabase/
+    └── schema.sql         # Postgres tables & meal-images storage bucket
+```
 
 ## Setup
 
 ### 1. Supabase
+
 1. Create a Supabase project.
-2. Open the **SQL Editor** and run `supabase/schema.sql`.
+2. Open the **SQL Editor** and run [`supabase/schema.sql`](supabase/schema.sql) to create the tables (`profiles`, `meals`, `meal_items`, `weekly_plans`, `planned_meals`) and the `meal-images` storage bucket.
 
 ### 2. Backend (`backend/`)
+
 ```bash
 cd backend
 cp .env.example .env
 # Fill GEMINI_API_KEY, SUPABASE_URL, SUPABASE_KEY in .env
 python -m venv .venv
+# Windows:
 .venv\Scripts\activate
+# macOS/Linux:
+# source .venv/bin/activate
 pip install -r requirements.txt
 uvicorn app.main:app --reload --port 8000
 ```
 
+Environment variables (`backend/.env`):
+
+| Variable | Description | Default / Example |
+| --- | --- | --- |
+| `GEMINI_API_KEY` | Google Gemini API key | Required |
+| `GEMINI_MODEL` | Gemini model ID | `gemini-2.5-flash` |
+| `SUPABASE_URL` | Supabase project URL | Required |
+| `SUPABASE_KEY` | Supabase service role or anon key | Required |
+| `FRONTEND_ORIGINS` | Comma-separated CORS origins | `http://localhost:5173,http://127.0.0.1:5173` |
+| `DEMO_USER_ID` | Default demo profile UUID | `00000000-0000-0000-0000-000000000001` |
+
 ### 3. Frontend (`frontend/`)
+
 ```bash
 cd frontend
 cp .env.example .env
@@ -33,8 +88,36 @@ npm install
 npm run dev
 ```
 
-### 4. Quick Demo
-Click **Load Demo Week** in the top-right header to seed 7 days of realistic Pakistani meals into Supabase, then explore:
-- **7-Day Heatmap & Fix Day:** Click any low/red cell to ask the agent for local fixes, or click **Fix My Remaining Macros**.
-- **Log Meal (Photo / Voice):** Upload a photo, type Roman Urdu, or record an Urdu voice note, then answer the Oil & Portion Clarifier chips and adjust portion sliders.
-- **Weekly Planner:** Generate a 7-day *Ghar Ka Khana* plan with leftover batching, 1-click **Smart Swap**, and a categorized **PKR Grocery List**.
+Environment variables (`frontend/.env`):
+
+| Variable | Description | Default |
+| --- | --- | --- |
+| `VITE_API_BASE_URL` | Backend API base URL | `http://localhost:8000` |
+| `VITE_DEMO_USER_ID` | Demo user UUID | `00000000-0000-0000-0000-000000000001` |
+
+## API Overview
+
+- `GET /health` — Health check & active Gemini model
+- `POST /api/demo/seed` — Seed 7 days of demo Pakistani meals
+- `POST /api/meals/analyze`, `POST /api/meals/upload-image`, `POST /api/meals/commit`, `GET /api/meals/recent`, `GET /api/meals/week`, `DELETE /api/meals/{meal_id}`
+- `GET /api/analytics/heatmap`, `POST /api/analytics/fix-day`, `POST /api/analytics/explain-gap`
+- `GET /api/planner/latest`, `POST /api/planner/generate`, `POST /api/planner/swap`
+- `GET /api/profile`, `PUT /api/profile`
+
+## Testing & Build
+
+Run backend smoke tests:
+
+```bash
+cd backend
+pytest
+```
+
+Build the frontend for production:
+
+```bash
+cd frontend
+npm run build
+```
+
+Both `backend/Dockerfile` and `frontend/Dockerfile` expose port `8080` for containerized deployment (e.g. Google Cloud Run).

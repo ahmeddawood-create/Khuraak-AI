@@ -110,6 +110,7 @@ export default function App() {
             userId={DEMO_USER_ID}
             refreshKey={refreshKey}
             onLogMealClick={() => setTab("log")}
+            onMealDeleted={() => setRefreshKey((k) => k + 1)}
           />
         )}
         {tab === "log" && (

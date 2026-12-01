@@ -114,6 +114,21 @@ def commit_meal(payload: MealCommitRequest):
     return {"meal_id": meal_id, "totals": totals}
 
 
+@router.delete("/{meal_id}")
+def delete_meal(meal_id: str, user_id: str = Query(...)):
+    supabase = get_supabase_client()
+    res = (
+        supabase.table("meals")
+        .delete()
+        .eq("id", meal_id)
+        .eq("user_id", user_id)
+        .execute()
+    )
+    if not res.data:
+        raise HTTPException(status_code=404, detail="Meal log not found.")
+    return {"deleted": True, "meal_id": meal_id}
+
+
 @router.get("/recent")
 def get_recent_meals(user_id: str = Query(...), limit: int = Query(default=15, le=50)):
     supabase = get_supabase_client()

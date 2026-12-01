@@ -6,15 +6,17 @@ import {
   Loader2,
   Moon,
   Sun,
+  Trash2,
   UtensilsCrossed,
 } from "lucide-react";
-import { fetchWeeklyMealLog } from "../lib/api";
+import { deleteMeal, fetchWeeklyMealLog } from "../lib/api";
 import type { LoggedMealRecord, MealType, WeeklyMealDay } from "../lib/types";
 
 interface Props {
   userId: string;
   refreshKey: number;
   onLogMealClick?: () => void;
+  onMealDeleted?: () => void;
 }
 
 const MEAL_TYPE_STYLE: Record<
@@ -60,15 +62,16 @@ function formatMealTime(isoTimestamp: string): string {
   return d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
 }
 
-export function WeeklyMealLog({ userId, refreshKey, onLogMealClick }: Props) {
+export function WeeklyMealLog({ userId, refreshKey, onLogMealClick, onMealDeleted }: Props) {
   const [days, setDays] = useState<WeeklyMealDay[]>([]);
   const [selectedDate, setSelectedDate] = useState<string>("all");
   const [loading, setLoading] = useState(true);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     let active = true;
-    setLoading(true);
+    setLoading((prev) => (days.length === 0 ? true : prev));
     setError(null);
     fetchWeeklyMealLog(userId, 7)
       .then((res) => {
@@ -84,6 +87,36 @@ export function WeeklyMealLog({ userId, refreshKey, onLogMealClick }: Props) {
       active = false;
     };
   }, [userId, refreshKey]);
+
+  const handleDeleteMeal = async (mealId: string) => {
+    setDeletingId(mealId);
+    setError(null);
+    try {
+      await deleteMeal(userId, mealId);
+      setDays((prev) =>
+        prev.map((day) => {
+          const remaining = day.meals.filter((m) => m.id !== mealId);
+          if (remaining.length === day.meals.length) return day;
+          return {
+            ...day,
+            meals: remaining,
+            meal_count: remaining.length,
+            total_calories: Math.round(remaining.reduce((s, m) => s + m.total_calories, 0) * 10) / 10,
+            total_protein_g: Math.round(remaining.reduce((s, m) => s + m.total_protein_g, 0) * 10) / 10,
+            total_carbs_g: Math.round(remaining.reduce((s, m) => s + m.total_carbs_g, 0) * 10) / 10,
+            total_fat_g: Math.round(remaining.reduce((s, m) => s + m.total_fat_g, 0) * 10) / 10,
+            total_fiber_g: Math.round(remaining.reduce((s, m) => s + m.total_fiber_g, 0) * 10) / 10,
+            total_iron_mg: Math.round(remaining.reduce((s, m) => s + m.total_iron_mg, 0) * 100) / 100,
+          };
+        })
+      );
+      onMealDeleted?.();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to delete meal log");
+    } finally {
+      setDeletingId(null);
+    }
+  };
 
   if (loading) {
     return (
@@ -243,7 +276,12 @@ export function WeeklyMealLog({ userId, refreshKey, onLogMealClick }: Props) {
               ) : (
                 <div className="mt-4 grid gap-3 md:grid-cols-2 lg:grid-cols-3">
                   {day.meals.map((meal) => (
-                    <MealDiaryCard key={meal.id} meal={meal} />
+                    <MealDiaryCard
+                      key={meal.id}
+                      meal={meal}
+                      deleting={deletingId === meal.id}
+                      onDelete={handleDeleteMeal}
+                    />
                   ))}
                 </div>
               )}
@@ -255,7 +293,16 @@ export function WeeklyMealLog({ userId, refreshKey, onLogMealClick }: Props) {
   );
 }
 
-function MealDiaryCard({ meal }: { meal: LoggedMealRecord }) {
+function MealDiaryCard({
+  meal,
+  deleting,
+  onDelete,
+}: {
+  meal: LoggedMealRecord;
+  deleting: boolean;
+  onDelete: (mealId: string) => void;
+}) {
+  const [confirming, setConfirming] = useState(false);
   const style = MEAL_TYPE_STYLE[meal.meal_type] || MEAL_TYPE_STYLE.lunch;
   const Icon = style.icon;
   const timeLabel = formatMealTime(meal.logged_at);
@@ -270,7 +317,40 @@ function MealDiaryCard({ meal }: { meal: LoggedMealRecord }) {
             <Icon className="h-3 w-3" />
             {style.label}
           </span>
-          {timeLabel && <span className="text-[11px] font-medium text-stone-400">{timeLabel}</span>}
+          <div className="flex items-center gap-1.5">
+            {timeLabel && <span className="text-[11px] font-medium text-stone-400">{timeLabel}</span>}
+            {confirming ? (
+              <div className="flex items-center gap-1">
+                <button
+                  type="button"
+                  disabled={deleting}
+                  onClick={() => onDelete(meal.id)}
+                  className="rounded-lg bg-rose-600 px-2 py-0.5 text-[11px] font-semibold text-white hover:bg-rose-500 disabled:opacity-50"
+                >
+                  {deleting ? "Deleting..." : "Delete"}
+                </button>
+                <button
+                  type="button"
+                  disabled={deleting}
+                  onClick={() => setConfirming(false)}
+                  className="rounded-lg border border-stone-200 bg-white px-2 py-0.5 text-[11px] font-medium text-stone-600 hover:bg-stone-100 disabled:opacity-50"
+                >
+                  Cancel
+                </button>
+              </div>
+            ) : (
+              <button
+                type="button"
+                disabled={deleting}
+                onClick={() => setConfirming(true)}
+                aria-label="Delete meal log"
+                title="Delete meal log"
+                className="rounded-lg p-1 text-stone-400 transition hover:bg-rose-50 hover:text-rose-600 disabled:opacity-50"
+              >
+                {deleting ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Trash2 className="h-3.5 w-3.5" />}
+              </button>
+            )}
+          </div>
         </div>
 
         <div className="mt-3 flex items-start gap-3">

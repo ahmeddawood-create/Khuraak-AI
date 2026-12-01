@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
-import { Camera, CheckCircle2, History, Loader2, Mic, RotateCcw, Square, Sparkles, Utensils } from "lucide-react";
-import { analyzeMeal, commitMeal, fetchRecentMeals, uploadMealImage } from "../lib/api";
+import { Camera, CheckCircle2, History, Loader2, Mic, RotateCcw, Square, Sparkles, Trash2, Utensils } from "lucide-react";
+import { analyzeMeal, commitMeal, deleteMeal, fetchRecentMeals, uploadMealImage } from "../lib/api";
 import type {
   ClarifierOption,
   InputMode,
@@ -34,6 +34,8 @@ export function MealLogger({ userId, onMealSaved }: Props) {
   const [items, setItems] = useState<MealItemEstimate[]>([]);
   const [selectedClarifiers, setSelectedClarifiers] = useState<Record<string, ClarifierOption>>({});
   const [recentMeals, setRecentMeals] = useState<RecentMeal[]>([]);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
 
   const loadRecent = () => {
     fetchRecentMeals(userId, 6)
@@ -189,6 +191,22 @@ export function MealLogger({ userId, onMealSaved }: Props) {
       setError(err instanceof Error ? err.message : "Failed to save meal");
     } finally {
       setSaving(false);
+    }
+  };
+
+  const handleDeleteRecent = async (mealId: string) => {
+    setDeletingId(mealId);
+    setError(null);
+    setSuccessMsg(null);
+    try {
+      await deleteMeal(userId, mealId);
+      setRecentMeals((prev) => prev.filter((m) => m.id !== mealId));
+      setConfirmDeleteId(null);
+      onMealSaved();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to delete meal");
+    } finally {
+      setDeletingId(null);
     }
   };
 
@@ -432,14 +450,49 @@ export function MealLogger({ userId, onMealSaved }: Props) {
                   {Math.round(m.total_calories)} kcal · {Math.round(m.total_protein_g)}g pro
                 </div>
               </div>
-              <button
-                type="button"
-                onClick={() => handleQuickRelog(m)}
-                disabled={saving}
-                className="flex shrink-0 items-center gap-1 rounded-xl border border-amber-200 bg-amber-50 px-2.5 py-1.5 font-semibold text-amber-900 hover:bg-amber-100"
-              >
-                <RotateCcw className="h-3 w-3" /> Re-log
-              </button>
+              <div className="flex shrink-0 items-center gap-1.5">
+                {confirmDeleteId === m.id ? (
+                  <>
+                    <button
+                      type="button"
+                      disabled={deletingId === m.id}
+                      onClick={() => handleDeleteRecent(m.id)}
+                      className="rounded-xl bg-rose-600 px-2.5 py-1.5 font-semibold text-white hover:bg-rose-500 disabled:opacity-50"
+                    >
+                      {deletingId === m.id ? "Deleting..." : "Delete"}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={deletingId === m.id}
+                      onClick={() => setConfirmDeleteId(null)}
+                      className="rounded-xl border border-stone-200 bg-white px-2 py-1.5 font-medium text-stone-600 hover:bg-stone-100 disabled:opacity-50"
+                    >
+                      Cancel
+                    </button>
+                  </>
+                ) : (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => handleQuickRelog(m)}
+                      disabled={saving || deletingId === m.id}
+                      className="flex items-center gap-1 rounded-xl border border-amber-200 bg-amber-50 px-2.5 py-1.5 font-semibold text-amber-900 hover:bg-amber-100 disabled:opacity-50"
+                    >
+                      <RotateCcw className="h-3 w-3" /> Re-log
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setConfirmDeleteId(m.id)}
+                      disabled={saving || deletingId === m.id}
+                      aria-label="Delete meal log"
+                      title="Delete meal log"
+                      className="rounded-xl border border-stone-200 bg-white p-1.5 text-stone-400 transition hover:border-rose-200 hover:bg-rose-50 hover:text-rose-600 disabled:opacity-50"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
+                  </>
+                )}
+              </div>
             </div>
           ))}
         </div>

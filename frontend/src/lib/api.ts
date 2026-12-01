@@ -79,6 +79,17 @@ export async function fetchWeeklyMealLog(userId: string, days = 7): Promise<Week
   return handleJson<WeeklyMealLogResponse>(res);
 }
 
+export async function deleteMeal(
+  userId: string,
+  mealId: string
+): Promise<{ deleted: boolean; meal_id: string }> {
+  const res = await fetch(
+    `${API_BASE}/api/meals/${encodeURIComponent(mealId)}?user_id=${encodeURIComponent(userId)}`,
+    { method: "DELETE" }
+  );
+  return handleJson<{ deleted: boolean; meal_id: string }>(res);
+}
+
 export async function fetchHeatmap(userId: string): Promise<HeatmapResponse> {
   const res = await fetch(`${API_BASE}/api/analytics/heatmap?user_id=${encodeURIComponent(userId)}&days=7`);
   return handleJson<HeatmapResponse>(res);

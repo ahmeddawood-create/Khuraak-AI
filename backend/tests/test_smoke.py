@@ -1,5 +1,6 @@
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
+from fastapi import HTTPException
 import pytest
 from google.genai import _transformers as genai_transformers
 from app.agents.gap_analyst import _build_supabase_tools
@@ -7,7 +8,7 @@ from app.agents.meal_analyzer import analyze_meal_multimodal
 from app.agents.meal_planner import GeneratedPlanPayload
 from app.main import health
 from app.routers.analytics import aggregate_heatmap
-from app.routers.meals import group_meals_by_day
+from app.routers.meals import delete_meal, group_meals_by_day
 from app.routers.profile import ProfileUpdateRequest
 from app.schemas import (
     ExplainGapResponse,
@@ -128,3 +129,52 @@ def test_group_meals_by_day_includes_all_meals_per_day():
     assert [m.id for m in today_bucket.meals] == ["m1", "m2"]
     assert today_bucket.meals[1].meal_items[0].item_name == "Daal Chana"
     assert res.days[-2].meal_count == 1
+
+
+class _FakeDeleteQuery:
+    def __init__(self, rows: list[dict]):
+        self._rows = rows
+        self._filters: list[tuple[str, str]] = []
+
+    def delete(self):
+        return self
+
+    def eq(self, col: str, val: str):
+        self._filters.append((col, val))
+        return self
+
+    def execute(self):
+        matched = [
+            r for r in self._rows
+            if all(r.get(col) == val for col, val in self._filters)
+        ]
+        self._rows[:] = [r for r in self._rows if r not in matched]
+        return SimpleNamespace(data=matched)
+
+
+class _FakeSupabase:
+    def __init__(self, rows: list[dict]):
+        self._rows = rows
+
+    def table(self, name: str):
+        assert name == "meals"
+        return _FakeDeleteQuery(self._rows)
+
+
+def test_delete_meal_removes_matching_user_meal(monkeypatch):
+    rows = [{"id": "meal-1", "user_id": "user-1"}, {"id": "meal-2", "user_id": "user-2"}]
+    monkeypatch.setattr("app.routers.meals.get_supabase_client", lambda: _FakeSupabase(rows))
+
+    result = delete_meal(meal_id="meal-1", user_id="user-1")
+    assert result == {"deleted": True, "meal_id": "meal-1"}
+    assert [r["id"] for r in rows] == ["meal-2"]
+
+
+def test_delete_meal_raises_404_when_missing_or_other_user(monkeypatch):
+    rows = [{"id": "meal-2", "user_id": "user-2"}]
+    monkeypatch.setattr("app.routers.meals.get_supabase_client", lambda: _FakeSupabase(rows))
+
+    with pytest.raises(HTTPException) as exc:
+        delete_meal(meal_id="meal-2", user_id="user-1")
+    assert exc.value.status_code == 404
+    assert len(rows) == 1

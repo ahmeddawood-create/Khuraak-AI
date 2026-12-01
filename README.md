@@ -16,7 +16,7 @@ Khuraak AI is a multimodal Pakistani nutrition diary, deficiency radar, and *Gha
 ## Tech Stack
 
 - **Frontend:** React 19, TypeScript, Vite 6, Tailwind CSS v4, Lucide Icons
-- **Backend:** Python 3.13, FastAPI, Pydantic, `google-genai` (`gemini-2.5-flash` by default)
+- **Backend:** Python 3.13, FastAPI, Pydantic, `google-genai` (`gemini-3.5-flash-lite` by default)
 - **Database & Storage:** Supabase (Postgres + `meal-images` public Storage bucket)
 - **Containerization / Deployment:** Dockerfiles for Google Cloud Run (`backend/Dockerfile`, `frontend/Dockerfile`) + Firebase Hosting / Vercel
 
@@ -73,7 +73,7 @@ Environment variables (`backend/.env`):
 | Variable | Description | Default / Example |
 | --- | --- | --- |
 | `GEMINI_API_KEY` | Google Gemini API key | Required |
-| `GEMINI_MODEL` | Gemini model ID | `gemini-2.5-flash` |
+| `GEMINI_MODEL` | Gemini model ID | `gemini-3.5-flash-lite` |
 | `SUPABASE_URL` | Supabase project URL | Required |
 | `SUPABASE_KEY` | Supabase service role or anon key | Required |
 | `FRONTEND_ORIGINS` | Comma-separated CORS origins | `http://localhost:5173,http://127.0.0.1:5173` |

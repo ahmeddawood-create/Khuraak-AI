@@ -263,7 +263,13 @@ export default function App() {
       </header>
 
       <main className="mx-auto max-w-6xl px-4 py-7">
-        {tab === "dashboard" && <NutrientDashboard userId={userId} refreshKey={refreshKey} />}
+        {tab === "dashboard" && (
+          <NutrientDashboard
+            userId={userId}
+            refreshKey={refreshKey}
+            onMealLogged={() => setRefreshKey((k) => k + 1)}
+          />
+        )}
         {tab === "week" && (
           <WeeklyMealLog
             userId={userId}

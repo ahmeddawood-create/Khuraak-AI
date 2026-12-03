@@ -23,10 +23,11 @@ import type {
   AuthUser,
   ExplainGapResponse,
   FixDayResponse,
+  GroceryItem,
   HeatmapResponse,
   MealAnalyzeResponse,
-  PlannedMealSlot,
   RecentMeal,
+  SwapMealResponse,
   UserProfile,
   WeeklyMealLogResponse,
   WeeklyPlanResponse,
@@ -85,10 +86,64 @@ function isNetworkError(err: unknown): boolean {
   return err instanceof TypeError;
 }
 
+export function formatErrorDetail(detail: unknown, fallback = "Request failed"): string {
+  if (typeof detail === "string") {
+    return detail.trim() || fallback;
+  }
+  if (Array.isArray(detail)) {
+    const parts = detail
+      .map((item) => {
+        if (typeof item === "string") return item.trim();
+        if (item && typeof item === "object") {
+          const obj = item as { loc?: unknown; msg?: unknown; message?: unknown };
+          const rawMsg =
+            typeof obj.msg === "string"
+              ? obj.msg
+              : typeof obj.message === "string"
+                ? obj.message
+                : "";
+          const cleanedMsg = rawMsg.replace(/^Value error,\s*/i, "").trim();
+          const locParts = Array.isArray(obj.loc)
+            ? obj.loc
+                .filter((seg, idx) => !(idx === 0 && (seg === "body" || seg === "query" || seg === "path")))
+                .map(String)
+            : [];
+          const field = locParts.join(".");
+          if (field && cleanedMsg) return `${field}: ${cleanedMsg}`;
+          if (cleanedMsg) return cleanedMsg;
+          try {
+            return JSON.stringify(item);
+          } catch {
+            return "";
+          }
+        }
+        return item == null ? "" : String(item);
+      })
+      .filter(Boolean);
+    return parts.length > 0 ? parts.join("; ") : fallback;
+  }
+  if (detail && typeof detail === "object") {
+    const obj = detail as { message?: unknown; msg?: unknown };
+    if (typeof obj.message === "string" && obj.message.trim()) return obj.message.trim();
+    if (typeof obj.msg === "string" && obj.msg.trim()) return obj.msg.trim();
+    try {
+      return JSON.stringify(detail);
+    } catch {
+      return fallback;
+    }
+  }
+  return fallback;
+}
+
 async function handleJson<T>(res: Response): Promise<T> {
   if (!res.ok) {
-    const err = await res.json().catch(() => ({ detail: res.statusText }));
-    throw new HttpError(err.detail || "Request failed", res.status);
+    const fallback = res.statusText || "Request failed";
+    const err = await res.json().catch(() => ({ detail: fallback }));
+    const detail =
+      err && typeof err === "object" && "detail" in err
+        ? (err as { detail: unknown }).detail
+        : undefined;
+    throw new HttpError(formatErrorDetail(detail, fallback), res.status);
   }
   return res.json() as Promise<T>;
 }
@@ -180,6 +235,21 @@ export async function loginUser(params: {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(params),
+  });
+  const data = await handleJson<AuthResponse>(res);
+  if (data.access_token && data.user) {
+    setStoredSession({
+      access_token: data.access_token,
+      refresh_token: data.refresh_token,
+      user: data.user,
+    });
+  }
+  return data;
+}
+
+export async function demoLogin(): Promise<AuthResponse> {
+  const res = await fetch(`${API_BASE}/api/auth/demo`, {
+    method: "POST",
   });
   const data = await handleJson<AuthResponse>(res);
   if (data.access_token && data.user) {
@@ -528,7 +598,7 @@ export async function swapPlannedMeal(
   _userId: string,
   plannedMealId: string,
   reason?: string
-): Promise<PlannedMealSlot> {
+): Promise<SwapMealResponse> {
   if (!isBrowserOnline()) {
     throw new Error("You are offline. Swapping planned meals requires an internet connection.");
   }
@@ -537,7 +607,27 @@ export async function swapPlannedMeal(
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ planned_meal_id: plannedMealId, reason }),
   });
-  return handleJson<PlannedMealSlot>(res);
+  return handleJson<SwapMealResponse>(res);
+}
+
+export async function updateGroceryList(
+  userId: string,
+  planId: string,
+  groceryList: GroceryItem[],
+  updatedPlan?: WeeklyPlanResponse
+): Promise<{ plan_id: string; grocery_list: GroceryItem[] }> {
+  if (updatedPlan) {
+    setCachedLatestPlan(userId, { plan: updatedPlan });
+  }
+  if (!isBrowserOnline()) {
+    throw new Error("You are offline. Grocery checklist sync requires an internet connection.");
+  }
+  const res = await authFetch(`${API_BASE}/api/planner/${encodeURIComponent(planId)}/grocery`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ grocery_list: groceryList }),
+  });
+  return handleJson<{ plan_id: string; grocery_list: GroceryItem[] }>(res);
 }
 
 export async function seedDemoWeek(_userId: string): Promise<{ meals_inserted: number }> {

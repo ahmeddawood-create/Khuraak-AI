@@ -1,4 +1,5 @@
 import type {
+  ClarifierDelta,
   DailyNutrientRow,
   HeatmapResponse,
   InputMode,
@@ -19,6 +20,7 @@ export interface CommitMealPayload {
   raw_input?: string;
   image_url?: string;
   clarifier_answers: Record<string, string>;
+  clarifier_deltas?: ClarifierDelta;
   items: MealItemEstimate[];
 }
 
@@ -92,8 +94,18 @@ function round2(val: number): number {
   return Math.round(val * 100) / 100;
 }
 
+const PKT_OFFSET_MS = 5 * 60 * 60 * 1000;
+
+export function toPktDateStr(input: string | Date = new Date()): string {
+  const date = input instanceof Date ? input : new Date(input);
+  if (Number.isNaN(date.getTime())) {
+    return typeof input === "string" ? input.slice(0, 10) : "";
+  }
+  return new Date(date.getTime() + PKT_OFFSET_MS).toISOString().slice(0, 10);
+}
+
 function todayIsoDate(): string {
-  return new Date().toISOString().slice(0, 10);
+  return toPktDateStr(new Date());
 }
 
 function generateLocalId(prefix: string): string {
@@ -237,8 +249,8 @@ export function setCachedLatestPlan(
 }
 
 // --- Optimistic Cache Updates ---
-function computeMealTotals(items: MealItemEstimate[]) {
-  return items.reduce(
+function computeMealTotals(items: MealItemEstimate[], deltas?: ClarifierDelta) {
+  const base = items.reduce(
     (acc, it) => {
       const m = it.multiplier ?? 1;
       return {
@@ -263,6 +275,14 @@ function computeMealTotals(items: MealItemEstimate[]) {
       vit_d_mcg: 0,
     }
   );
+  if (!deltas) return base;
+  return {
+    ...base,
+    calories: Math.max(0, base.calories + deltas.calorie_delta),
+    protein_g: Math.max(0, base.protein_g + deltas.protein_delta_g),
+    carbs_g: Math.max(0, base.carbs_g + deltas.carbs_delta_g),
+    fat_g: Math.max(0, base.fat_g + deltas.fat_delta_g),
+  };
 }
 
 function recomputeDayTotals(day: WeeklyMealDay): WeeklyMealDay {
@@ -283,8 +303,8 @@ function applyOptimisticCommitMeal(
   mealId: string,
   loggedAt: string
 ): void {
-  const totals = computeMealTotals(payload.items);
-  const today = loggedAt.slice(0, 10);
+  const totals = computeMealTotals(payload.items, payload.clarifier_deltas);
+  const today = toPktDateStr(loggedAt);
 
   // 1. Update recent meals cache
   const recent = getCachedRecentMeals(payload.user_id) ?? [];
@@ -456,7 +476,7 @@ function applyOptimisticDeleteMeal(userId: string, mealId: string): void {
   if (mealToSubtract) {
     const heatmap = getCachedHeatmap(userId);
     if (heatmap) {
-      const targetDate = deletedMeal ? deletedDate : mealToSubtract.logged_at.slice(0, 10);
+      const targetDate = deletedMeal ? deletedDate : toPktDateStr(mealToSubtract.logged_at);
       const updatedDays = heatmap.days.map((d) => {
         if (d.date !== targetDate) return d;
         return {

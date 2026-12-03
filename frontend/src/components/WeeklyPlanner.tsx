@@ -1,6 +1,7 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Calendar, Loader2, RefreshCw, ShoppingBag, Sparkles } from "lucide-react";
-import { fetchLatestPlan, generateWeeklyPlan, swapPlannedMeal } from "../lib/api";
+import { fetchLatestPlan, generateWeeklyPlan, swapPlannedMeal, updateGroceryList } from "../lib/api";
+import { setCachedLatestPlan } from "../lib/offlineStorage";
 import type { WeeklyPlanResponse } from "../lib/types";
 
 interface Props {
@@ -17,6 +18,7 @@ export function WeeklyPlanner({ userId }: Props) {
   const [dislikes, setDislikes] = useState("Karelay, Tinda");
   const [loading, setLoading] = useState(false);
   const [swappingId, setSwappingId] = useState<string | null>(null);
+  const swappingLockRef = useRef(false);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -51,23 +53,41 @@ export function WeeklyPlanner({ userId }: Props) {
   };
 
   const handleSwap = async (mealId?: string) => {
-    if (!mealId) return;
+    if (!mealId || swappingLockRef.current || swappingId !== null || loading) return;
+    swappingLockRef.current = true;
     setSwappingId(mealId);
     setError(null);
     try {
       const updated = await swapPlannedMeal(userId, mealId, "Want a different dish");
-      setPlan((prev) =>
-        prev
-          ? {
-              ...prev,
-              meals: prev.meals.map((m) => (m.id === mealId ? updated : m)),
-            }
-          : null
-      );
+      setPlan((prev) => {
+        if (!prev) return null;
+        const nextPlan: WeeklyPlanResponse = {
+          ...prev,
+          meals: prev.meals.map((m) => (m.id === mealId ? updated.slot : m)),
+          grocery_list: updated.grocery_list,
+        };
+        setCachedLatestPlan(userId, { plan: nextPlan });
+        return nextPlan;
+      });
     } catch (err) {
       setError(err instanceof Error ? err.message : "Swap failed");
     } finally {
+      swappingLockRef.current = false;
       setSwappingId(null);
+    }
+  };
+
+  const handleToggleGrocery = async (idx: number) => {
+    if (!plan) return;
+    const nextList = plan.grocery_list.map((item, i) =>
+      i === idx ? { ...item, checked: !item.checked } : item
+    );
+    const nextPlan: WeeklyPlanResponse = { ...plan, grocery_list: nextList };
+    setPlan(nextPlan);
+    try {
+      await updateGroceryList(userId, plan.plan_id, nextList, nextPlan);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to save grocery checklist");
     }
   };
 
@@ -119,7 +139,7 @@ export function WeeklyPlanner({ userId }: Props) {
         <div className="sm:col-span-4">
           <button
             type="submit"
-            disabled={loading}
+            disabled={loading || swappingId !== null}
             className="flex items-center gap-2 rounded-2xl bg-orange-600 px-5 py-2.5 text-sm font-semibold text-white shadow-sm hover:bg-orange-500 disabled:opacity-50"
           >
             {loading ? <Loader2 className="h-4 w-4 animate-spin" /> : <Sparkles className="h-4 w-4" />}
@@ -161,8 +181,8 @@ export function WeeklyPlanner({ userId }: Props) {
                                 <button
                                   type="button"
                                   onClick={() => handleSwap(m.id)}
-                                  disabled={swappingId === m.id}
-                                  className="flex items-center gap-1 rounded-lg border border-stone-200 bg-white px-2 py-0.5 text-[10px] font-semibold text-stone-700 hover:bg-amber-50"
+                                  disabled={swappingId !== null || loading}
+                                  className="flex items-center gap-1 rounded-lg border border-stone-200 bg-white px-2 py-0.5 text-[10px] font-semibold text-stone-700 hover:bg-amber-50 disabled:cursor-not-allowed disabled:opacity-50"
                                 >
                                   <RefreshCw className={`h-3 w-3 ${swappingId === m.id ? "animate-spin" : ""}`} />
                                   Swap
@@ -199,18 +219,7 @@ export function WeeklyPlanner({ userId }: Props) {
                 <button
                   key={idx}
                   type="button"
-                  onClick={() =>
-                    setPlan((prev) =>
-                      prev
-                        ? {
-                            ...prev,
-                            grocery_list: prev.grocery_list.map((item, i) =>
-                              i === idx ? { ...item, checked: !item.checked } : item
-                            ),
-                          }
-                        : null
-                    )
-                  }
+                  onClick={() => void handleToggleGrocery(idx)}
                   className={`flex w-full items-center justify-between rounded-2xl border border-stone-200/70 bg-[#FCF9F4] p-3 text-left transition hover:bg-amber-50/70 ${
                     g.checked ? "opacity-50 line-through" : ""
                   }`}

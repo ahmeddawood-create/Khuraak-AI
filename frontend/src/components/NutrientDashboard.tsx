@@ -1,11 +1,12 @@
 import { useEffect, useState } from "react";
-import { AlertTriangle, Loader2, Sparkles, Zap } from "lucide-react";
-import { explainNutrientGap, fetchHeatmap, runFixMyDay } from "../lib/api";
-import type { ExplainGapResponse, FixDayResponse, HeatmapResponse } from "../lib/types";
+import { AlertTriangle, CheckCircle2, Loader2, PlusCircle, Sparkles, Zap } from "lucide-react";
+import { commitMeal, explainNutrientGap, fetchHeatmap, runFixMyDay } from "../lib/api";
+import type { ExplainGapResponse, FixDayResponse, FixDaySuggestion, HeatmapResponse } from "../lib/types";
 
 interface Props {
   userId: string;
   refreshKey: number;
+  onMealLogged?: () => void;
 }
 
 const HEATMAP_METRICS = [
@@ -17,11 +18,13 @@ const HEATMAP_METRICS = [
   { key: "vit_d_mcg", label: "Vitamin D", unit: "mcg" },
 ] as const;
 
-export function NutrientDashboard({ userId, refreshKey }: Props) {
+export function NutrientDashboard({ userId, refreshKey, onMealLogged }: Props) {
   const [heatmap, setHeatmap] = useState<HeatmapResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [fixDay, setFixDay] = useState<FixDayResponse | null>(null);
   const [fixLoading, setFixLoading] = useState(false);
+  const [loggingFixIdx, setLoggingFixIdx] = useState<number | null>(null);
+  const [loggedFixMsg, setLoggedFixMsg] = useState<string | null>(null);
   const [gapExplain, setGapExplain] = useState<ExplainGapResponse | null>(null);
   const [gapLoading, setGapLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -46,6 +49,7 @@ export function NutrientDashboard({ userId, refreshKey }: Props) {
 
   const handleFixDay = async () => {
     setFixLoading(true);
+    setLoggedFixMsg(null);
     setError(null);
     try {
       setFixDay(await runFixMyDay(userId));
@@ -53,6 +57,51 @@ export function NutrientDashboard({ userId, refreshKey }: Props) {
       setError(err instanceof Error ? err.message : "Fix My Day failed");
     } finally {
       setFixLoading(false);
+    }
+  };
+
+  const handleLogFix = async (suggestion: FixDaySuggestion, idx: number) => {
+    setLoggingFixIdx(idx);
+    setError(null);
+    setLoggedFixMsg(null);
+    try {
+      const estCarbs = Math.max(
+        0,
+        Math.round(((suggestion.adds_calories - suggestion.adds_protein_g * 4) * 0.55) / 4)
+      );
+      const estFat = Math.max(
+        0,
+        Math.round(((suggestion.adds_calories - suggestion.adds_protein_g * 4) * 0.45) / 9)
+      );
+      await commitMeal({
+        user_id: userId,
+        meal_type: suggestion.meal_type || "snack",
+        input_mode: "quick_relog",
+        raw_input: `${suggestion.title} (Fix-My-Day)`,
+        clarifier_answers: { source: suggestion.source_type },
+        items: [
+          {
+            item_name: suggestion.title,
+            portion_label: "1 serving (Fix-My-Day)",
+            multiplier: 1,
+            calories: Math.max(0, suggestion.adds_calories),
+            protein_g: Math.max(0, suggestion.adds_protein_g),
+            carbs_g: estCarbs,
+            fat_g: estFat,
+            fiber_g: Math.max(0, suggestion.adds_fiber_g || 0),
+            iron_mg: Math.max(0, suggestion.adds_iron_mg || 0),
+            calcium_mg: Math.max(0, suggestion.adds_calcium_mg || 0),
+            vit_d_mcg: Math.max(0, suggestion.adds_vit_d_mcg || 0),
+            confidence: 0.9,
+          },
+        ],
+      });
+      setLoggedFixMsg(`Logged "${suggestion.title}" to today's diary!`);
+      onMealLogged?.();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to log suggestion");
+    } finally {
+      setLoggingFixIdx(null);
     }
   };
 
@@ -160,15 +209,43 @@ export function NutrientDashboard({ userId, refreshKey }: Props) {
           </div>
           <div className="grid gap-3 sm:grid-cols-3">
             {fixDay.suggestions.map((s, idx) => (
-              <div key={idx} className="rounded-2xl border border-stone-200 bg-[#FCF9F4] p-4">
-                <div className="text-sm font-bold text-stone-900">{s.title}</div>
-                <p className="mt-1 text-xs leading-relaxed text-stone-600">{s.description}</p>
-                <div className="mt-2.5 text-xs font-semibold text-emerald-700">
-                  +{s.adds_protein_g}g protein · +{s.adds_calories} kcal
+              <div key={idx} className="flex flex-col justify-between rounded-2xl border border-stone-200 bg-[#FCF9F4] p-4">
+                <div>
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-sm font-bold text-stone-900">{s.title}</span>
+                    <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-semibold uppercase text-amber-800">
+                      {s.meal_type}
+                    </span>
+                  </div>
+                  <p className="mt-1 text-xs leading-relaxed text-stone-600">{s.description}</p>
+                </div>
+                <div className="mt-3 space-y-2.5">
+                  <div className="text-xs font-semibold text-emerald-700">
+                    +{s.adds_protein_g}g protein · +{s.adds_calories} kcal · +{s.adds_iron_mg}mg iron
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => handleLogFix(s, idx)}
+                    disabled={loggingFixIdx !== null}
+                    className="flex w-full items-center justify-center gap-1.5 rounded-xl bg-emerald-600 px-3 py-2 text-xs font-semibold text-white transition hover:bg-emerald-500 disabled:opacity-50"
+                  >
+                    {loggingFixIdx === idx ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <PlusCircle className="h-3.5 w-3.5" />
+                    )}
+                    {loggingFixIdx === idx ? "Logging..." : "Log This Fix"}
+                  </button>
                 </div>
               </div>
             ))}
           </div>
+          {loggedFixMsg && (
+            <div className="mt-3 flex items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs font-medium text-emerald-800">
+              <CheckCircle2 className="h-4 w-4 text-emerald-600" />
+              {loggedFixMsg}
+            </div>
+          )}
         </div>
       )}
 

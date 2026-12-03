@@ -138,25 +138,6 @@ export function MealLogger({ userId, onMealSaved }: Props) {
     setError(null);
     try {
       const mode: InputMode = imageFile ? "photo" : audioBlob ? "voice" : "text";
-      const finalItems = [...items];
-      if (clarifierDeltas.cal !== 0 || clarifierDeltas.fat !== 0) {
-        finalItems.push({
-          item_name: "Oil / Portion Clarifier Adjustment",
-          portion_label: Object.values(selectedClarifiers)
-            .map((o) => o.label)
-            .join(", "),
-          multiplier: 1,
-          calories: Math.max(0, clarifierDeltas.cal),
-          protein_g: Math.max(0, clarifierDeltas.pro),
-          carbs_g: Math.max(0, clarifierDeltas.carbs),
-          fat_g: Math.max(0, clarifierDeltas.fat),
-          fiber_g: 0,
-          iron_mg: 0,
-          calcium_mg: 0,
-          vit_d_mcg: 0,
-          confidence: 0.9,
-        });
-      }
       const answersMap: Record<string, string> = {};
       for (const [qid, opt] of Object.entries(selectedClarifiers)) {
         answersMap[qid] = opt.label;
@@ -176,7 +157,13 @@ export function MealLogger({ userId, onMealSaved }: Props) {
         raw_input: textInput.trim() || analysis?.detected_summary || "Logged meal",
         image_url: imageUrl,
         clarifier_answers: answersMap,
-        items: finalItems,
+        clarifier_deltas: {
+          calorie_delta: clarifierDeltas.cal,
+          fat_delta_g: clarifierDeltas.fat,
+          carbs_delta_g: clarifierDeltas.carbs,
+          protein_delta_g: clarifierDeltas.pro,
+        },
+        items,
       });
       setSuccessMsg(
         res.offline
@@ -345,6 +332,12 @@ export function MealLogger({ userId, onMealSaved }: Props) {
         ) : (
           <div className="space-y-4">
             <p className="text-sm text-stone-700">{analysis.detected_summary}</p>
+            {analysis.notes && analysis.notes.trim() && (
+              <div className="rounded-2xl border border-stone-200 bg-stone-50 px-3.5 py-2.5 text-xs leading-relaxed text-stone-700">
+                <span className="font-semibold text-stone-900">Nutritionist Note: </span>
+                {analysis.notes}
+              </div>
+            )}
 
             {/* Clarifier Chips */}
             {analysis.clarifier_questions.map((q) => (

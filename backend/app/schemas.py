@@ -43,6 +43,13 @@ class MealAnalyzeResponse(BaseModel):
     notes: str
 
 
+class ClarifierDelta(BaseModel):
+    calorie_delta: float = 0
+    fat_delta_g: float = 0
+    carbs_delta_g: float = 0
+    protein_delta_g: float = 0
+
+
 class MealCommitRequest(BaseModel):
     user_id: Optional[str] = None
     meal_type: MealType
@@ -50,6 +57,7 @@ class MealCommitRequest(BaseModel):
     raw_input: Optional[str] = None
     image_url: Optional[str] = None
     clarifier_answers: dict[str, str] = Field(default_factory=dict)
+    clarifier_deltas: Optional[ClarifierDelta] = None
     items: list[MealItemEstimate]
     logged_at: Optional[datetime] = None
 
@@ -91,9 +99,13 @@ class FixDayRequest(BaseModel):
 class FixDaySuggestion(BaseModel):
     title: str
     description: str
+    meal_type: MealType
     adds_protein_g: float
     adds_calories: float
     adds_iron_mg: float
+    adds_fiber_g: float
+    adds_calcium_mg: float
+    adds_vit_d_mcg: float
     source_type: Literal["past_meal", "local_addon"]
 
 
@@ -162,6 +174,15 @@ class SwapMealRequest(BaseModel):
     user_id: Optional[str] = None
     planned_meal_id: str
     reason: Optional[str] = None
+
+
+class SwapMealResponse(BaseModel):
+    slot: PlannedMealSlot
+    grocery_list: list[GroceryItem]
+
+
+class GroceryListUpdateRequest(BaseModel):
+    grocery_list: list[GroceryItem]
 
 
 class MealItemRecord(BaseModel):

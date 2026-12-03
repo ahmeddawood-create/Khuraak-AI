@@ -2,7 +2,9 @@ from typing import Optional
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, Field
 from app.auth import AuthenticatedUser, _extract_display_name, get_current_user
+from app.config import get_settings
 from app.db import get_supabase_client
+from app.routers.demo import seed_demo_meals_for_user
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
 
@@ -230,6 +232,130 @@ def refresh_session(payload: RefreshRequest):
             email=str(getattr(user_obj, "email", "") or ""),
             display_name=_extract_display_name(user_obj),
         ),
+    )
+
+
+def _confirm_existing_demo_user(supabase, email: str, password: str, display_name: str):
+    """Find an existing unconfirmed/stale demo user via Admin API and confirm + sync password."""
+    admin = getattr(supabase.auth, "admin", None)
+    if not admin or not hasattr(admin, "list_users") or not hasattr(admin, "update_user_by_id"):
+        return None
+    for page in range(1, 6):
+        users = admin.list_users(page=page, per_page=100) or []
+        for u in users:
+            if str(getattr(u, "email", "") or "").strip().lower() == email:
+                res = admin.update_user_by_id(
+                    str(u.id),
+                    {
+                        "email_confirm": True,
+                        "password": password,
+                        "user_metadata": {"display_name": display_name},
+                    },
+                )
+                return getattr(res, "user", None) or u
+        if len(users) < 100:
+            break
+    return None
+
+
+@router.post("/demo", response_model=AuthResponse)
+def demo_login():
+    """Sign into a shared demo account (creating & seeding it if needed) for 1-click evaluation."""
+    settings = get_settings()
+    supabase = get_supabase_client()
+    email = settings.demo_email.strip().lower()
+    password = settings.demo_password
+    display_name = "Demo Builder"
+
+    user_obj = None
+    session_obj = None
+
+    try:
+        login_res = supabase.auth.sign_in_with_password({"email": email, "password": password})
+        user_obj = getattr(login_res, "user", None)
+        session_obj = getattr(login_res, "session", None)
+    except Exception:
+        pass
+
+    if not user_obj or not session_obj or not getattr(session_obj, "access_token", None):
+        try:
+            admin_res = supabase.auth.admin.create_user(
+                {
+                    "email": email,
+                    "password": password,
+                    "email_confirm": True,
+                    "user_metadata": {"display_name": display_name},
+                }
+            )
+            user_obj = getattr(admin_res, "user", None)
+            if user_obj is not None:
+                login_res = supabase.auth.sign_in_with_password(
+                    {"email": email, "password": password}
+                )
+                user_obj = getattr(login_res, "user", None) or user_obj
+                session_obj = getattr(login_res, "session", None)
+        except Exception as admin_err:
+            if _is_already_registered_error(admin_err):
+                try:
+                    confirmed_user = _confirm_existing_demo_user(
+                        supabase, email, password, display_name
+                    )
+                    if confirmed_user is not None:
+                        login_res = supabase.auth.sign_in_with_password(
+                            {"email": email, "password": password}
+                        )
+                        user_obj = getattr(login_res, "user", None) or confirmed_user
+                        session_obj = getattr(login_res, "session", None)
+                except Exception as confirm_err:
+                    raise HTTPException(
+                        status_code=400,
+                        detail=f"Demo login failed while confirming existing demo user: {confirm_err}",
+                    )
+            elif not _is_admin_forbidden_error(admin_err):
+                raise HTTPException(status_code=400, detail=f"Demo login failed: {admin_err}")
+
+            if not session_obj or not getattr(session_obj, "access_token", None):
+                try:
+                    sign_up_res = supabase.auth.sign_up(
+                        {
+                            "email": email,
+                            "password": password,
+                            "options": {"data": {"display_name": display_name}},
+                        }
+                    )
+                    user_obj = getattr(sign_up_res, "user", None)
+                    session_obj = getattr(sign_up_res, "session", None)
+                except Exception as sign_up_err:
+                    raise HTTPException(
+                        status_code=400,
+                        detail=f"Demo login unavailable: {sign_up_err}",
+                    )
+
+    if not user_obj or not session_obj or not getattr(session_obj, "access_token", None):
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Demo account could not start an active session automatically. Please register or log in manually.",
+        )
+
+    user_id = str(user_obj.id)
+    resolved_name = _extract_display_name(user_obj)
+    _ensure_profile_exists(supabase, user_id, resolved_name)
+
+    existing_meals = (
+        supabase.table("meals").select("id").eq("user_id", user_id).limit(1).execute()
+    )
+    if not existing_meals.data:
+        seed_demo_meals_for_user(supabase, user_id, resolved_name)
+
+    return AuthResponse(
+        access_token=session_obj.access_token,
+        refresh_token=getattr(session_obj, "refresh_token", None),
+        user=AuthenticatedUser(
+            id=user_id,
+            email=str(getattr(user_obj, "email", email) or email),
+            display_name=resolved_name,
+        ),
+        requires_email_confirmation=False,
     )
 
 

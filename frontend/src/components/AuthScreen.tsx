@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from "react";
-import { ChefHat, Loader2, Lock, Mail, ShieldCheck, UserPlus, LogIn } from "lucide-react";
-import { loginUser, registerUser } from "../lib/api";
+import { ChefHat, Loader2, Lock, Mail, ShieldCheck, Sparkles, UserPlus, LogIn } from "lucide-react";
+import { demoLogin, loginUser, registerUser } from "../lib/api";
 import type { AuthSession } from "../lib/types";
 
 interface Props {
@@ -13,8 +13,31 @@ export function AuthScreen({ onAuthenticated }: Props) {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [loading, setLoading] = useState(false);
+  const [demoLoading, setDemoLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [infoMessage, setInfoMessage] = useState<string | null>(null);
+
+  const handleDemoLogin = async () => {
+    setError(null);
+    setInfoMessage(null);
+    setDemoLoading(true);
+    try {
+      const res = await demoLogin();
+      if (res.access_token && res.user) {
+        onAuthenticated({
+          access_token: res.access_token,
+          refresh_token: res.refresh_token,
+          user: res.user,
+        });
+        return;
+      }
+      setError("Unable to start demo session.");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Demo login failed");
+    } finally {
+      setDemoLoading(false);
+    }
+  };
 
   const switchMode = (nextMode: "login" | "register") => {
     setMode(nextMode);
@@ -198,13 +221,29 @@ export function AuthScreen({ onAuthenticated }: Props) {
 
           <button
             type="submit"
-            disabled={loading}
+            disabled={loading || demoLoading}
             className="flex w-full items-center justify-center gap-2 rounded-xl bg-orange-600 px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-orange-700 disabled:opacity-60"
           >
             {loading && <Loader2 className="h-4 w-4 animate-spin" />}
             {mode === "register" ? "Create Private Account" : "Log In"}
           </button>
         </form>
+
+        <div className="mt-4">
+          <button
+            type="button"
+            onClick={handleDemoLogin}
+            disabled={loading || demoLoading}
+            className="flex w-full items-center justify-center gap-2 rounded-xl border border-amber-300 bg-amber-50 px-4 py-2.5 text-xs font-semibold text-amber-900 transition hover:bg-amber-100 disabled:opacity-60"
+          >
+            {demoLoading ? (
+              <Loader2 className="h-4 w-4 animate-spin text-orange-600" />
+            ) : (
+              <Sparkles className="h-4 w-4 text-orange-600" />
+            )}
+            Try Demo Account (1-Click Pakistani Week)
+          </button>
+        </div>
 
         <div className="mt-5 flex items-center gap-2 rounded-xl border border-amber-100 bg-amber-50/60 px-3 py-2 text-[11px] text-stone-600">
           <ShieldCheck className="h-4 w-4 shrink-0 text-orange-600" />

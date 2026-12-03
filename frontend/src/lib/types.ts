@@ -36,6 +36,13 @@ export interface MealItemEstimate {
   confidence: number;
 }
 
+export interface ClarifierDelta {
+  calorie_delta: number;
+  fat_delta_g: number;
+  carbs_delta_g: number;
+  protein_delta_g: number;
+}
+
 export interface ClarifierOption {
   label: string;
   calorie_delta: number;
@@ -90,9 +97,13 @@ export interface HeatmapResponse {
 export interface FixDaySuggestion {
   title: string;
   description: string;
+  meal_type: MealType;
   adds_protein_g: number;
   adds_calories: number;
   adds_iron_mg: number;
+  adds_fiber_g: number;
+  adds_calcium_mg: number;
+  adds_vit_d_mcg: number;
   source_type: "past_meal" | "local_addon";
 }
 
@@ -136,6 +147,11 @@ export interface WeeklyPlanResponse {
   budget_pkr: number;
   cooking_days_per_week: number;
   meals: PlannedMealSlot[];
+  grocery_list: GroceryItem[];
+}
+
+export interface SwapMealResponse {
+  slot: PlannedMealSlot;
   grocery_list: GroceryItem[];
 }
 

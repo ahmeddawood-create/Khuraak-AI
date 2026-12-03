@@ -1,15 +1,19 @@
-from datetime import date, timedelta
+from datetime import timedelta
 from fastapi import APIRouter, Depends, HTTPException
 from app.agents.meal_planner import generate_weekly_plan, smart_swap_meal
 from app.auth import AuthenticatedUser, get_current_user
 from app.db import get_supabase_client
+from app.routers.analytics import aggregate_heatmap, build_targets_from_profile
 from app.schemas import (
     GroceryItem,
+    GroceryListUpdateRequest,
     PlannedMealSlot,
     PlannerGenerateRequest,
     SwapMealRequest,
+    SwapMealResponse,
     WeeklyPlanResponse,
 )
+from app.time_utils import pkt_day_start_utc, pkt_today
 
 router = APIRouter(prefix="/api/planner", tags=["planner"])
 
@@ -69,6 +73,21 @@ def create_weekly_plan(
     )
     past_meals = meals_res.data or []
 
+    # Feed detected 7-day deficiencies from the Deficiency Radar into the planner
+    since_7d = pkt_day_start_utc(days_ago=6).isoformat()
+    week_meals_res = (
+        supabase.table("meals")
+        .select("*")
+        .eq("user_id", current_user.id)
+        .gte("logged_at", since_7d)
+        .execute()
+    )
+    heatmap = aggregate_heatmap(
+        week_meals_res.data or [],
+        build_targets_from_profile(profile),
+        days=7,
+    )
+
     generated = generate_weekly_plan(
         profile=profile,
         past_meals=past_meals,
@@ -76,9 +95,10 @@ def create_weekly_plan(
         cooking_days_per_week=payload.cooking_days_per_week,
         goal=payload.goal,
         dislikes=payload.dislikes,
+        low_nutrients=heatmap.low_nutrients,
     )
 
-    today = date.today()
+    today = pkt_today()
     next_monday = payload.week_start or (today + timedelta(days=(7 - today.weekday()) % 7))
 
     plan_insert = (
@@ -123,7 +143,7 @@ def create_weekly_plan(
     )
 
 
-@router.post("/swap", response_model=PlannedMealSlot)
+@router.post("/swap", response_model=SwapMealResponse)
 def swap_planned_meal(
     payload: SwapMealRequest,
     current_user: AuthenticatedUser = Depends(get_current_user),
@@ -142,7 +162,7 @@ def swap_planned_meal(
 
     plan_res = (
         supabase.table("weekly_plans")
-        .select("id")
+        .select("id, budget_pkr, grocery_list")
         .eq("id", current_slot["plan_id"])
         .eq("user_id", current_user.id)
         .limit(1)
@@ -150,6 +170,7 @@ def swap_planned_meal(
     )
     if not plan_res.data:
         raise HTTPException(status_code=404, detail="Planned meal not found.")
+    plan_row = plan_res.data[0]
 
     prof_res = supabase.table("profiles").select("*").eq("id", current_user.id).limit(1).execute()
     profile = prof_res.data[0] if prof_res.data else {}
@@ -162,12 +183,16 @@ def swap_planned_meal(
         .limit(20)
         .execute()
     )
-    swapped = smart_swap_meal(
+    swap_result = smart_swap_meal(
         current_meal=current_slot,
         profile=profile,
         past_meals=past_res.data or [],
+        current_grocery_list=plan_row.get("grocery_list") or [],
+        budget_pkr=plan_row.get("budget_pkr"),
         reason=payload.reason,
     )
+    swapped = swap_result.meal
+    updated_groceries = [g.model_dump() for g in swap_result.grocery_list]
 
     updated = (
         supabase.table("planned_meals")
@@ -184,4 +209,32 @@ def swap_planned_meal(
         .eq("id", payload.planned_meal_id)
         .execute()
     )
-    return PlannedMealSlot(**updated.data[0])
+    supabase.table("weekly_plans").update({"grocery_list": updated_groceries}).eq("id", plan_row["id"]).execute()
+
+    return SwapMealResponse(
+        slot=PlannedMealSlot(**updated.data[0]),
+        grocery_list=swap_result.grocery_list,
+    )
+
+
+@router.patch("/{plan_id}/grocery")
+def update_grocery_list(
+    plan_id: str,
+    payload: GroceryListUpdateRequest,
+    current_user: AuthenticatedUser = Depends(get_current_user),
+):
+    supabase = get_supabase_client()
+    plan_res = (
+        supabase.table("weekly_plans")
+        .select("id")
+        .eq("id", plan_id)
+        .eq("user_id", current_user.id)
+        .limit(1)
+        .execute()
+    )
+    if not plan_res.data:
+        raise HTTPException(status_code=404, detail="Weekly plan not found.")
+
+    items_dump = [g.model_dump() for g in payload.grocery_list]
+    supabase.table("weekly_plans").update({"grocery_list": items_dump}).eq("id", plan_id).execute()
+    return {"plan_id": plan_id, "grocery_list": items_dump}

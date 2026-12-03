@@ -1,7 +1,8 @@
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta
 from fastapi import APIRouter, Depends
 from app.auth import AuthenticatedUser, get_current_user
 from app.db import get_supabase_client
+from app.time_utils import PKT_TZ, pkt_today
 
 router = APIRouter(prefix="/api/demo", tags=["demo"])
 
@@ -30,15 +31,12 @@ DEMO_MEALS = [
 ]
 
 
-@router.post("/seed")
-def seed_demo_data(current_user: AuthenticatedUser = Depends(get_current_user)):
-    supabase = get_supabase_client()
-    uid = current_user.id
-
+def seed_demo_meals_for_user(supabase, uid: str, display_name: str) -> dict:
+    """Seed profile targets and 7 days of realistic Pakistani meals for a user."""
     supabase.table("profiles").upsert(
         {
             "id": uid,
-            "display_name": current_user.display_name,
+            "display_name": display_name,
             "daily_calorie_target": 2000,
             "daily_protein_g": 90,
             "daily_carbs_g": 230,
@@ -55,11 +53,12 @@ def seed_demo_data(current_user: AuthenticatedUser = Depends(get_current_user)):
     # Clear existing demo meals for clean re-seed
     supabase.table("meals").delete().eq("user_id", uid).execute()
 
-    now = datetime.now(timezone.utc)
+    today_pkt = pkt_today()
     rows = []
     for days_ago, mtype, raw, cal, pro, carb, fat, fib, iron, calc, vitd in DEMO_MEALS:
-        hour = {"breakfast": 4, "lunch": 8, "dinner": 15}.get(mtype, 11)
-        ts = (now - timedelta(days=days_ago)).replace(hour=hour, minute=30, second=0, microsecond=0)
+        hour = {"breakfast": 8, "lunch": 13, "dinner": 20}.get(mtype, 16)
+        target_day = today_pkt - timedelta(days=days_ago)
+        ts = datetime(target_day.year, target_day.month, target_day.day, hour, 30, 0, tzinfo=PKT_TZ)
         rows.append(
             {
                 "user_id": uid,
@@ -79,3 +78,9 @@ def seed_demo_data(current_user: AuthenticatedUser = Depends(get_current_user)):
         )
     supabase.table("meals").insert(rows).execute()
     return {"seeded_user_id": uid, "meals_inserted": len(rows)}
+
+
+@router.post("/seed")
+def seed_demo_data(current_user: AuthenticatedUser = Depends(get_current_user)):
+    supabase = get_supabase_client()
+    return seed_demo_meals_for_user(supabase, current_user.id, current_user.display_name)

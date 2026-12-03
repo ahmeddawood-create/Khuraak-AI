@@ -1,4 +1,4 @@
-from datetime import date, datetime, timedelta, timezone
+from datetime import timedelta
 from fastapi import APIRouter, Depends, Query
 from app.agents.gap_analyst import run_explain_gap_agent, run_fix_my_day_agent
 from app.auth import AuthenticatedUser, get_current_user
@@ -12,19 +12,34 @@ from app.schemas import (
     HeatmapResponse,
     NutrientTargets,
 )
+from app.time_utils import pkt_day_start_utc, pkt_today, to_pkt_date_str
 
 router = APIRouter(prefix="/api/analytics", tags=["analytics"])
 
 
+def build_targets_from_profile(prof: dict) -> NutrientTargets:
+    """Build NutrientTargets from a Supabase profiles row with sensible defaults."""
+    return NutrientTargets(
+        calories=float(prof.get("daily_calorie_target") or 2000),
+        protein_g=float(prof.get("daily_protein_g") or 90),
+        carbs_g=float(prof.get("daily_carbs_g") or 230),
+        fat_g=float(prof.get("daily_fat_g") or 65),
+        fiber_g=float(prof.get("daily_fiber_g") or 28),
+        iron_mg=float(prof.get("daily_iron_mg") or 14),
+        calcium_mg=float(prof.get("daily_calcium_mg") or 1000),
+        vit_d_mcg=float(prof.get("daily_vit_d_mcg") or 15),
+    )
+
+
 def aggregate_heatmap(meals: list[dict], targets: NutrientTargets, days: int = 7) -> HeatmapResponse:
-    today = datetime.now(timezone.utc).date()
+    today = pkt_today()
     day_map: dict[str, DailyNutrientRow] = {}
     for offset in range(days - 1, -1, -1):
         d = (today - timedelta(days=offset)).isoformat()
         day_map[d] = DailyNutrientRow(date=d)
 
     for m in meals:
-        logged_str = str(m.get("logged_at", ""))[:10]
+        logged_str = to_pkt_date_str(m.get("logged_at", ""))
         if logged_str not in day_map:
             continue
         row = day_map[logged_str]
@@ -65,24 +80,14 @@ def get_heatmap(
     supabase = get_supabase_client()
     prof_res = supabase.table("profiles").select("*").eq("id", current_user.id).limit(1).execute()
     prof = prof_res.data[0] if prof_res.data else {}
+    targets = build_targets_from_profile(prof)
 
-    targets = NutrientTargets(
-        calories=float(prof.get("daily_calorie_target") or 2000),
-        protein_g=float(prof.get("daily_protein_g") or 90),
-        carbs_g=float(prof.get("daily_carbs_g") or 230),
-        fat_g=float(prof.get("daily_fat_g") or 65),
-        fiber_g=float(prof.get("daily_fiber_g") or 28),
-        iron_mg=float(prof.get("daily_iron_mg") or 14),
-        calcium_mg=float(prof.get("daily_calcium_mg") or 1000),
-        vit_d_mcg=float(prof.get("daily_vit_d_mcg") or 15),
-    )
-
-    since = (datetime.now(timezone.utc) - timedelta(days=days)).isoformat()
+    since_utc = pkt_day_start_utc(days_ago=days - 1).isoformat()
     meals_res = (
         supabase.table("meals")
         .select("*")
         .eq("user_id", current_user.id)
-        .gte("logged_at", since)
+        .gte("logged_at", since_utc)
         .execute()
     )
     return aggregate_heatmap(meals_res.data or [], targets, days=days)

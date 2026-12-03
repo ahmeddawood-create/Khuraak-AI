@@ -1,4 +1,4 @@
-from datetime import datetime, timedelta, timezone
+from datetime import timedelta
 from typing import Optional
 import uuid
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
@@ -12,8 +12,20 @@ from app.schemas import (
     WeeklyMealDay,
     WeeklyMealLogResponse,
 )
+from app.time_utils import pkt_day_start_utc, pkt_now, pkt_today, to_pkt_date_str
 
 router = APIRouter(prefix="/api/meals", tags=["meals"])
+
+ALLOWED_IMAGE_MIME_TYPES: dict[str, tuple[str, str]] = {
+    "image/jpeg": ("jpg", "image/jpeg"),
+    "image/jpg": ("jpg", "image/jpeg"),
+    "image/png": ("png", "image/png"),
+    "image/webp": ("webp", "image/webp"),
+    "image/heic": ("heic", "image/heic"),
+    "image/heif": ("heif", "image/heif"),
+    "image/gif": ("gif", "image/gif"),
+}
+MAX_IMAGE_UPLOAD_BYTES = 5 * 1024 * 1024  # 5 MB
 
 
 @router.post("/analyze", response_model=MealAnalyzeResponse)
@@ -34,12 +46,41 @@ async def analyze_meal(
             detail="Provide at least a meal description, photo, or voice recording.",
         )
 
+    dietary_constraints: list[str] = []
+    recent_dishes: list[str] = []
+    try:
+        supabase = get_supabase_client()
+        prof_res = (
+            supabase.table("profiles")
+            .select("dietary_constraints")
+            .eq("id", current_user.id)
+            .limit(1)
+            .execute()
+        )
+        if prof_res.data:
+            dietary_constraints = prof_res.data[0].get("dietary_constraints") or []
+        meals_res = (
+            supabase.table("meals")
+            .select("raw_input")
+            .eq("user_id", current_user.id)
+            .order("logged_at", desc=True)
+            .limit(10)
+            .execute()
+        )
+        recent_dishes = [
+            str(m["raw_input"]) for m in (meals_res.data or []) if m.get("raw_input")
+        ]
+    except Exception:
+        pass
+
     return analyze_meal_multimodal(
         text_input=text_input,
         image_bytes=image_bytes,
         image_mime=image_mime,
         audio_bytes=audio_bytes,
         audio_mime=audio_mime,
+        dietary_constraints=dietary_constraints,
+        recent_dishes=recent_dishes,
     )
 
 
@@ -48,14 +89,29 @@ async def upload_meal_image(
     image: UploadFile = File(...),
     current_user: AuthenticatedUser = Depends(get_current_user),
 ):
+    content_type = (image.content_type or "").split(";")[0].strip().lower()
+    if content_type not in ALLOWED_IMAGE_MIME_TYPES:
+        raise HTTPException(
+            status_code=415,
+            detail="Unsupported image format. Allowed types: JPEG, PNG, WebP, HEIC, HEIF, GIF.",
+        )
+
+    raw = await image.read(MAX_IMAGE_UPLOAD_BYTES + 1)
+    if not raw:
+        raise HTTPException(status_code=400, detail="Uploaded image file is empty.")
+    if len(raw) > MAX_IMAGE_UPLOAD_BYTES:
+        raise HTTPException(
+            status_code=413,
+            detail=f"Image exceeds maximum allowed size of {MAX_IMAGE_UPLOAD_BYTES // (1024 * 1024)} MB.",
+        )
+
+    ext, normalized_mime = ALLOWED_IMAGE_MIME_TYPES[content_type]
     supabase = get_supabase_client()
-    raw = await image.read()
-    ext = (image.filename or "meal.jpg").split(".")[-1]
     path = f"{current_user.id}/{uuid.uuid4()}.{ext}"
     supabase.storage.from_("meal-images").upload(
         path=path,
         file=raw,
-        file_options={"content-type": image.content_type or "image/jpeg"},
+        file_options={"content-type": normalized_mime},
     )
     public_url = supabase.storage.from_("meal-images").get_public_url(path)
     return {"image_url": public_url}
@@ -71,15 +127,44 @@ def commit_meal(
     # Ensure profile exists for first-time users
     supabase.table("profiles").upsert({"id": current_user.id}, on_conflict="id").execute()
 
+    delta = payload.clarifier_deltas
     totals = {
-        "total_calories": round(sum(i.calories * i.multiplier for i in payload.items), 1),
-        "total_protein_g": round(sum(i.protein_g * i.multiplier for i in payload.items), 1),
-        "total_carbs_g": round(sum(i.carbs_g * i.multiplier for i in payload.items), 1),
-        "total_fat_g": round(sum(i.fat_g * i.multiplier for i in payload.items), 1),
-        "total_fiber_g": round(sum(i.fiber_g * i.multiplier for i in payload.items), 1),
-        "total_iron_mg": round(sum(i.iron_mg * i.multiplier for i in payload.items), 2),
-        "total_calcium_mg": round(sum(i.calcium_mg * i.multiplier for i in payload.items), 1),
-        "total_vit_d_mcg": round(sum(i.vit_d_mcg * i.multiplier for i in payload.items), 2),
+        "total_calories": max(
+            0.0,
+            round(
+                sum(i.calories * i.multiplier for i in payload.items)
+                + (delta.calorie_delta if delta else 0.0),
+                1,
+            ),
+        ),
+        "total_protein_g": max(
+            0.0,
+            round(
+                sum(i.protein_g * i.multiplier for i in payload.items)
+                + (delta.protein_delta_g if delta else 0.0),
+                1,
+            ),
+        ),
+        "total_carbs_g": max(
+            0.0,
+            round(
+                sum(i.carbs_g * i.multiplier for i in payload.items)
+                + (delta.carbs_delta_g if delta else 0.0),
+                1,
+            ),
+        ),
+        "total_fat_g": max(
+            0.0,
+            round(
+                sum(i.fat_g * i.multiplier for i in payload.items)
+                + (delta.fat_delta_g if delta else 0.0),
+                1,
+            ),
+        ),
+        "total_fiber_g": max(0.0, round(sum(i.fiber_g * i.multiplier for i in payload.items), 1)),
+        "total_iron_mg": max(0.0, round(sum(i.iron_mg * i.multiplier for i in payload.items), 2)),
+        "total_calcium_mg": max(0.0, round(sum(i.calcium_mg * i.multiplier for i in payload.items), 1)),
+        "total_vit_d_mcg": max(0.0, round(sum(i.vit_d_mcg * i.multiplier for i in payload.items), 2)),
     }
 
     meal_row = {
@@ -89,7 +174,7 @@ def commit_meal(
         "raw_input": payload.raw_input,
         "image_url": payload.image_url,
         "clarifier_answers": payload.clarifier_answers,
-        "logged_at": (payload.logged_at or datetime.now(timezone.utc)).isoformat(),
+        "logged_at": (payload.logged_at or pkt_now()).isoformat(),
         **totals,
     }
     inserted = supabase.table("meals").insert(meal_row).execute()
@@ -155,8 +240,8 @@ def get_recent_meals(
 
 
 def group_meals_by_day(meals: list[dict], days: int = 7) -> WeeklyMealLogResponse:
-    """Group logged meals into an ordered N-day window ending today (UTC)."""
-    today = datetime.now(timezone.utc).date()
+    """Group logged meals into an ordered N-day window ending today (PKT UTC+5)."""
+    today = pkt_today()
     day_map: dict[str, WeeklyMealDay] = {}
     for offset in range(days - 1, -1, -1):
         d = (today - timedelta(days=offset)).isoformat()
@@ -164,7 +249,7 @@ def group_meals_by_day(meals: list[dict], days: int = 7) -> WeeklyMealLogRespons
 
     sorted_meals = sorted(meals, key=lambda m: str(m.get("logged_at", "")))
     for m in sorted_meals:
-        logged_str = str(m.get("logged_at", ""))[:10]
+        logged_str = to_pkt_date_str(m.get("logged_at", ""))
         if logged_str not in day_map:
             continue
         day = day_map[logged_str]
@@ -192,14 +277,12 @@ def get_weekly_meal_log(
     current_user: AuthenticatedUser = Depends(get_current_user),
 ):
     supabase = get_supabase_client()
-    start_date = datetime.now(timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0) - timedelta(
-        days=days - 1
-    )
+    start_utc = pkt_day_start_utc(days_ago=days - 1)
     res = (
         supabase.table("meals")
         .select("*, meal_items(*)")
         .eq("user_id", current_user.id)
-        .gte("logged_at", start_date.isoformat())
+        .gte("logged_at", start_utc.isoformat())
         .order("logged_at", desc=False)
         .execute()
     )

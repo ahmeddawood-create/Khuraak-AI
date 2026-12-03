@@ -6,12 +6,12 @@ Khuraak AI is a multimodal Pakistani nutrition diary, deficiency radar, and *Gha
 
 ## Key Features
 
-- **7-Day Heatmap & Deficiency Radar (`NutrientDashboard`):** Visualizes daily calories, macros (protein, carbs, fat), and key Desi micronutrients (fiber, iron, calcium, vitamin D) against your targets. Click any low/red cell to ask the Gap Analyst agent for local fixes, or use **Fix My Remaining Macros**.
-- **Multimodal Meal Logger (`MealLogger`):** Upload a meal photo, type in Roman Urdu or English, or record an Urdu voice note. Review AI-detected items with Oil & Portion Clarifier chips and inline portion sliders before saving.
-- **Weekly Meal Log (`WeeklyMealLog`):** View your 7-day meal history grouped by day with itemized macro/nutrient breakdowns and meal deletion.
-- **Weekly Planner (`WeeklyPlanner`):** Generate a 7-day *Ghar Ka Khana* plan tailored to your PKR budget and cooking days per week, complete with leftover batching, 1-click **Smart Swap**, and a categorized **PKR Grocery List**.
-- **Goals & Taste Memory (`ProfileSettings`):** Customize daily calorie, macro, and micronutrient targets along with long-term dietary constraints (e.g. `No beef`, `Home-cooked preferred`).
-- **One-Click Demo Seeding:** Click **Load Demo Week** in the header to seed 7 days of realistic Pakistani meals into Supabase.
+- **7-Day Heatmap & Deficiency Radar (`NutrientDashboard`):** Visualizes daily calories, macros (protein, carbs, fat), and key Desi micronutrients (fiber, iron, calcium, vitamin D) against your targets in PKT (UTC+5). Click any low/red cell to ask the Gap Analyst agent for local fixes, or use **Fix My Remaining Macros** with 1-click **Log This Fix** execution.
+- **Multimodal Meal Logger (`MealLogger`):** Upload a meal photo, type in Roman Urdu or English, or record an Urdu voice note. Review AI-detected items with Oil & Portion Clarifier chips (both positive and negative calorie/macro deltas) and inline portion sliders before saving.
+- **Weekly Meal Log (`WeeklyMealLog`):** View your 7-day meal history grouped by day (PKT) with itemized macro/nutrient breakdowns and meal deletion.
+- **Weekly Planner (`WeeklyPlanner`):** Generate a 7-day *Ghar Ka Khana* plan tailored to your PKR budget, cooking days per week, and detected 7-day nutrient gaps, complete with leftover batching, budget self-verification, 1-click **Smart Swap** (syncing the grocery list), and a persistent categorized **PKR Grocery List**.
+- **Goals & Taste Memory (`ProfileSettings`):** Customize daily calorie, macro, and micronutrient targets along with long-term dietary constraints (e.g. `No beef`, `Home-cooked preferred`) that inform meal analysis and planning.
+- **1-Click Demo & Offline Sync:** Click **Try Demo Account** on the login screen (or **Load Demo Week** in the header) to explore 7 days of realistic Pakistani meals. Offline meal logs, edits, and deletions queue locally and sync automatically to Supabase when reconnected.
 
 ## Tech Stack
 
@@ -98,10 +98,11 @@ Environment variables (`frontend/.env`):
 ## API Overview
 
 - `GET /health` — Health check & active Gemini model
+- `POST /api/auth/register`, `POST /api/auth/login`, `POST /api/auth/demo`, `POST /api/auth/refresh`, `GET /api/auth/me` — Supabase auth & 1-click demo session
 - `POST /api/demo/seed` — Seed 7 days of demo Pakistani meals
 - `POST /api/meals/analyze`, `POST /api/meals/upload-image`, `POST /api/meals/commit`, `GET /api/meals/recent`, `GET /api/meals/week`, `DELETE /api/meals/{meal_id}`
 - `GET /api/analytics/heatmap`, `POST /api/analytics/fix-day`, `POST /api/analytics/explain-gap`
-- `GET /api/planner/latest`, `POST /api/planner/generate`, `POST /api/planner/swap`
+- `GET /api/planner/latest`, `POST /api/planner/generate`, `POST /api/planner/swap`, `PATCH /api/planner/{plan_id}/grocery`
 - `GET /api/profile`, `PUT /api/profile`
 
 ## Testing & Build

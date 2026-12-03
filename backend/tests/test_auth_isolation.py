@@ -3,12 +3,12 @@ from fastapi import HTTPException
 import pytest
 from app.auth import AuthenticatedUser, get_current_user
 from app.main import app
-from app.routers.auth import LoginRequest, RegisterRequest, get_me, login, register
+from app.routers.auth import LoginRequest, RegisterRequest, demo_login, get_me, login, register
 from app.routers.demo import seed_demo_data
 from app.routers.meals import delete_meal, get_recent_meals
-from app.routers.planner import swap_planned_meal
+from app.routers.planner import swap_planned_meal, update_grocery_list
 from app.routers.profile import ProfileUpdateRequest, get_profile, upsert_profile
-from app.schemas import SwapMealRequest
+from app.schemas import GroceryItem, GroceryListUpdateRequest, SwapMealRequest
 
 
 class _InMemoryTable:
@@ -30,6 +30,11 @@ class _InMemoryTable:
 
     def upsert(self, payload, **_kwargs):
         self._op = "upsert"
+        self._payload = payload
+        return self
+
+    def update(self, payload):
+        self._op = "update"
         self._payload = payload
         return self
 
@@ -73,6 +78,11 @@ class _InMemoryTable:
                 else:
                     self._rows.append(dict(item))
             return SimpleNamespace(data=items)
+        if self._op == "update":
+            matched = [r for r in self._rows if self._matches(r)]
+            for r in matched:
+                r.update(self._payload)
+            return SimpleNamespace(data=matched)
         if self._op == "delete":
             matched = [r for r in self._rows if self._matches(r)]
             self._rows[:] = [r for r in self._rows if r not in matched]
@@ -92,10 +102,28 @@ class _FakeAuthAdmin:
         user_obj = SimpleNamespace(
             id=uid,
             email=email,
+            email_confirmed_at="2026-12-03T00:00:00Z" if attrs.get("email_confirm") else None,
             user_metadata=attrs.get("user_metadata", {}),
         )
         self._users[email] = {"password": attrs["password"], "user": user_obj}
         return SimpleNamespace(user=user_obj)
+
+    def list_users(self, page: int = 1, per_page: int = 100):
+        all_users = [rec["user"] for rec in self._users.values()]
+        start = (page - 1) * per_page
+        return all_users[start : start + per_page]
+
+    def update_user_by_id(self, uid: str, attrs: dict):
+        for rec in self._users.values():
+            if rec["user"].id == uid:
+                if attrs.get("email_confirm"):
+                    rec["user"].email_confirmed_at = "2026-12-03T00:00:00Z"
+                if "password" in attrs:
+                    rec["password"] = attrs["password"]
+                if "user_metadata" in attrs:
+                    rec["user"].user_metadata = attrs["user_metadata"]
+                return SimpleNamespace(user=rec["user"])
+        raise Exception("User not found")
 
 
 class _FakeAuth:
@@ -107,6 +135,8 @@ class _FakeAuth:
         record = self._users.get(creds["email"])
         if not record or record["password"] != creds["password"]:
             raise Exception("Invalid login credentials")
+        if not getattr(record["user"], "email_confirmed_at", "confirmed"):
+            raise Exception("Email not confirmed")
         token = f"token-for-{record['user'].id}"
         return SimpleNamespace(
             user=record["user"],
@@ -163,6 +193,7 @@ def test_all_user_data_routes_depend_on_get_current_user():
         "/redoc",
         "/api/auth/register",
         "/api/auth/login",
+        "/api/auth/demo",
         "/api/auth/refresh",
         "/api/auth/logout",
     }
@@ -264,3 +295,52 @@ def test_register_login_and_per_user_data_isolation(fake_supabase):
             current_user=user_b,
         )
     assert swap_exc.value.status_code == 404
+
+    # User B cannot update User A's grocery checklist
+    with pytest.raises(HTTPException) as groc_exc:
+        update_grocery_list(
+            plan_id="plan-a",
+            payload=GroceryListUpdateRequest(
+                grocery_list=[
+                    GroceryItem(
+                        category="Kiryana & Daal",
+                        item="Daal Chana",
+                        qty="1 kg",
+                        est_pkr=320,
+                        checked=True,
+                    )
+                ]
+            ),
+            current_user=user_b,
+        )
+    assert groc_exc.value.status_code == 404
+
+
+def test_demo_login_creates_and_seeds_once(fake_supabase):
+    first = demo_login()
+    assert first.access_token
+    assert first.user is not None
+    assert len(fake_supabase.tables["meals"]) == 20
+
+    # Calling demo_login again signs into the same demo user without duplicating meals
+    second = demo_login()
+    assert second.user is not None
+    assert second.user.id == first.user.id
+    assert len(fake_supabase.tables["meals"]) == 20
+
+
+def test_demo_login_confirms_preexisting_unconfirmed_demo_user(fake_supabase):
+    # Simulate a pre-existing unconfirmed demo user with a stale password
+    fake_supabase.auth.admin.create_user(
+        {
+            "email": "demo@khuraak.ai",
+            "password": "OldPassword123!",
+            "email_confirm": False,
+            "user_metadata": {"display_name": "Old Name"},
+        }
+    )
+    res = demo_login()
+    assert res.access_token
+    assert res.user is not None
+    assert res.user.email == "demo@khuraak.ai"
+    assert len(fake_supabase.tables["meals"]) == 20

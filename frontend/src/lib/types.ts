@@ -1,6 +1,26 @@
 export type MealType = "breakfast" | "lunch" | "dinner" | "snack";
 export type InputMode = "photo" | "text" | "voice" | "quick_relog";
 
+export interface AuthUser {
+  id: string;
+  email: string;
+  display_name: string;
+}
+
+export interface AuthSession {
+  access_token: string;
+  refresh_token?: string | null;
+  user: AuthUser;
+}
+
+export interface AuthResponse {
+  access_token?: string | null;
+  refresh_token?: string | null;
+  user?: AuthUser | null;
+  requires_email_confirmation: boolean;
+  message?: string | null;
+}
+
 export interface MealItemEstimate {
   item_name: string;
   portion_label: string;

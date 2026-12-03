@@ -1,6 +1,7 @@
 from datetime import date, timedelta
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException
 from app.agents.meal_planner import generate_weekly_plan, smart_swap_meal
+from app.auth import AuthenticatedUser, get_current_user
 from app.db import get_supabase_client
 from app.schemas import (
     GroceryItem,
@@ -14,12 +15,12 @@ router = APIRouter(prefix="/api/planner", tags=["planner"])
 
 
 @router.get("/latest")
-def get_latest_plan(user_id: str = Query(...)):
+def get_latest_plan(current_user: AuthenticatedUser = Depends(get_current_user)):
     supabase = get_supabase_client()
     plan_res = (
         supabase.table("weekly_plans")
         .select("*")
-        .eq("user_id", user_id)
+        .eq("user_id", current_user.id)
         .order("created_at", desc=True)
         .limit(1)
         .execute()
@@ -48,17 +49,20 @@ def get_latest_plan(user_id: str = Query(...)):
 
 
 @router.post("/generate", response_model=WeeklyPlanResponse)
-def create_weekly_plan(payload: PlannerGenerateRequest):
+def create_weekly_plan(
+    payload: PlannerGenerateRequest,
+    current_user: AuthenticatedUser = Depends(get_current_user),
+):
     supabase = get_supabase_client()
-    supabase.table("profiles").upsert({"id": payload.user_id}, on_conflict="id").execute()
+    supabase.table("profiles").upsert({"id": current_user.id}, on_conflict="id").execute()
 
-    prof_res = supabase.table("profiles").select("*").eq("id", payload.user_id).limit(1).execute()
+    prof_res = supabase.table("profiles").select("*").eq("id", current_user.id).limit(1).execute()
     profile = prof_res.data[0] if prof_res.data else {}
 
     meals_res = (
         supabase.table("meals")
         .select("*")
-        .eq("user_id", payload.user_id)
+        .eq("user_id", current_user.id)
         .order("logged_at", desc=True)
         .limit(30)
         .execute()
@@ -81,7 +85,7 @@ def create_weekly_plan(payload: PlannerGenerateRequest):
         supabase.table("weekly_plans")
         .insert(
             {
-                "user_id": payload.user_id,
+                "user_id": current_user.id,
                 "week_start": next_monday.isoformat(),
                 "budget_pkr": payload.budget_pkr,
                 "cooking_days_per_week": payload.cooking_days_per_week,
@@ -120,7 +124,10 @@ def create_weekly_plan(payload: PlannerGenerateRequest):
 
 
 @router.post("/swap", response_model=PlannedMealSlot)
-def swap_planned_meal(payload: SwapMealRequest):
+def swap_planned_meal(
+    payload: SwapMealRequest,
+    current_user: AuthenticatedUser = Depends(get_current_user),
+):
     supabase = get_supabase_client()
     slot_res = (
         supabase.table("planned_meals")
@@ -133,13 +140,24 @@ def swap_planned_meal(payload: SwapMealRequest):
         raise HTTPException(status_code=404, detail="Planned meal not found.")
     current_slot = slot_res.data[0]
 
-    prof_res = supabase.table("profiles").select("*").eq("id", payload.user_id).limit(1).execute()
+    plan_res = (
+        supabase.table("weekly_plans")
+        .select("id")
+        .eq("id", current_slot["plan_id"])
+        .eq("user_id", current_user.id)
+        .limit(1)
+        .execute()
+    )
+    if not plan_res.data:
+        raise HTTPException(status_code=404, detail="Planned meal not found.")
+
+    prof_res = supabase.table("profiles").select("*").eq("id", current_user.id).limit(1).execute()
     profile = prof_res.data[0] if prof_res.data else {}
 
     past_res = (
         supabase.table("meals")
         .select("raw_input, total_calories, total_protein_g")
-        .eq("user_id", payload.user_id)
+        .eq("user_id", current_user.id)
         .order("logged_at", desc=True)
         .limit(20)
         .execute()

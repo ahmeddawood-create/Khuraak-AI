@@ -169,7 +169,7 @@ export function MealLogger({ userId, onMealSaved }: Props) {
           // Proceed with commit even if Storage bucket isn't configured yet
         }
       }
-      await commitMeal({
+      const res = await commitMeal({
         user_id: userId,
         meal_type: mealType,
         input_mode: mode,
@@ -178,7 +178,11 @@ export function MealLogger({ userId, onMealSaved }: Props) {
         clarifier_answers: answersMap,
         items: finalItems,
       });
-      setSuccessMsg("Meal logged to Supabase!");
+      setSuccessMsg(
+        res.offline
+          ? "Meal saved offline in browser storage — will sync to Supabase when reconnected."
+          : "Meal logged to Supabase!"
+      );
       setAnalysis(null);
       setItems([]);
       setTextInput("");
@@ -215,7 +219,7 @@ export function MealLogger({ userId, onMealSaved }: Props) {
     setError(null);
     setSuccessMsg(null);
     try {
-      await commitMeal({
+      const res = await commitMeal({
         user_id: userId,
         meal_type: mealType,
         input_mode: "quick_relog",
@@ -238,7 +242,11 @@ export function MealLogger({ userId, onMealSaved }: Props) {
           },
         ],
       });
-      setSuccessMsg(`Re-logged "${meal.raw_input || "meal"}"!`);
+      setSuccessMsg(
+        res.offline
+          ? `Saved "${meal.raw_input || "meal"}" offline — will sync to Supabase when reconnected.`
+          : `Re-logged "${meal.raw_input || "meal"}"!`
+      );
       loadRecent();
       onMealSaved();
     } catch (err) {

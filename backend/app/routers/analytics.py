@@ -1,6 +1,7 @@
 from datetime import date, datetime, timedelta, timezone
-from fastapi import APIRouter, Query
+from fastapi import APIRouter, Depends, Query
 from app.agents.gap_analyst import run_explain_gap_agent, run_fix_my_day_agent
+from app.auth import AuthenticatedUser, get_current_user
 from app.db import get_supabase_client
 from app.schemas import (
     DailyNutrientRow,
@@ -57,9 +58,12 @@ def aggregate_heatmap(meals: list[dict], targets: NutrientTargets, days: int = 7
 
 
 @router.get("/heatmap", response_model=HeatmapResponse)
-def get_heatmap(user_id: str = Query(...), days: int = Query(default=7, ge=1, le=30)):
+def get_heatmap(
+    days: int = Query(default=7, ge=1, le=30),
+    current_user: AuthenticatedUser = Depends(get_current_user),
+):
     supabase = get_supabase_client()
-    prof_res = supabase.table("profiles").select("*").eq("id", user_id).limit(1).execute()
+    prof_res = supabase.table("profiles").select("*").eq("id", current_user.id).limit(1).execute()
     prof = prof_res.data[0] if prof_res.data else {}
 
     targets = NutrientTargets(
@@ -77,7 +81,7 @@ def get_heatmap(user_id: str = Query(...), days: int = Query(default=7, ge=1, le
     meals_res = (
         supabase.table("meals")
         .select("*")
-        .eq("user_id", user_id)
+        .eq("user_id", current_user.id)
         .gte("logged_at", since)
         .execute()
     )
@@ -85,12 +89,18 @@ def get_heatmap(user_id: str = Query(...), days: int = Query(default=7, ge=1, le
 
 
 @router.post("/fix-day", response_model=FixDayResponse)
-def fix_my_day(payload: FixDayRequest):
+def fix_my_day(
+    payload: FixDayRequest,
+    current_user: AuthenticatedUser = Depends(get_current_user),
+):
     supabase = get_supabase_client()
-    return run_fix_my_day_agent(supabase, payload.user_id)
+    return run_fix_my_day_agent(supabase, current_user.id)
 
 
 @router.post("/explain-gap", response_model=ExplainGapResponse)
-def explain_gap(payload: ExplainGapRequest):
+def explain_gap(
+    payload: ExplainGapRequest,
+    current_user: AuthenticatedUser = Depends(get_current_user),
+):
     supabase = get_supabase_client()
-    return run_explain_gap_agent(supabase, payload.user_id, payload.nutrient, payload.date)
+    return run_explain_gap_agent(supabase, current_user.id, payload.nutrient, payload.date)

@@ -14,6 +14,7 @@ export function ProfileSettings({ userId, onProfileSaved }: Props) {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
+  const [savedOffline, setSavedOffline] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -42,6 +43,7 @@ export function ProfileSettings({ userId, onProfileSaved }: Props) {
           .filter(Boolean),
       });
       setProfile(updated);
+      setSavedOffline(Boolean(updated._offline));
       setSaved(true);
       onProfileSaved();
     } catch (err) {
@@ -157,7 +159,10 @@ export function ProfileSettings({ userId, onProfileSaved }: Props) {
       )}
       {saved && (
         <p className="flex items-center gap-1.5 rounded-xl border border-emerald-200 bg-emerald-50 p-2.5 text-xs font-medium text-emerald-700">
-          <CheckCircle2 className="h-4 w-4" /> Profile &amp; taste memory saved!
+          <CheckCircle2 className="h-4 w-4" />{" "}
+          {savedOffline
+            ? "Profile saved offline in browser storage — will sync to Supabase when reconnected."
+            : "Profile & taste memory saved!"}
         </p>
       )}
 

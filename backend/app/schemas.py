@@ -44,7 +44,7 @@ class MealAnalyzeResponse(BaseModel):
 
 
 class MealCommitRequest(BaseModel):
-    user_id: str
+    user_id: Optional[str] = None
     meal_type: MealType
     input_mode: InputMode
     raw_input: Optional[str] = None
@@ -85,7 +85,7 @@ class HeatmapResponse(BaseModel):
 
 
 class FixDayRequest(BaseModel):
-    user_id: str
+    user_id: Optional[str] = None
 
 
 class FixDaySuggestion(BaseModel):
@@ -105,7 +105,7 @@ class FixDayResponse(BaseModel):
 
 
 class ExplainGapRequest(BaseModel):
-    user_id: str
+    user_id: Optional[str] = None
     nutrient: str
     date: Optional[str] = None
 
@@ -118,7 +118,7 @@ class ExplainGapResponse(BaseModel):
 
 
 class PlannerGenerateRequest(BaseModel):
-    user_id: str
+    user_id: Optional[str] = None
     week_start: Optional[date] = None
     budget_pkr: int = Field(default=6000, ge=1000, le=100000)
     cooking_days_per_week: int = Field(default=4, ge=1, le=7)
@@ -159,7 +159,7 @@ class WeeklyPlanResponse(BaseModel):
 
 
 class SwapMealRequest(BaseModel):
-    user_id: str
+    user_id: Optional[str] = None
     planned_meal_id: str
     reason: Optional[str] = None
 

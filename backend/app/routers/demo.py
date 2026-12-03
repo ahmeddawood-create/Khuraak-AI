@@ -1,6 +1,6 @@
 from datetime import datetime, timedelta, timezone
-from fastapi import APIRouter, Query
-from app.config import get_settings
+from fastapi import APIRouter, Depends
+from app.auth import AuthenticatedUser, get_current_user
 from app.db import get_supabase_client
 
 router = APIRouter(prefix="/api/demo", tags=["demo"])
@@ -31,14 +31,14 @@ DEMO_MEALS = [
 
 
 @router.post("/seed")
-def seed_demo_data(user_id: str | None = Query(default=None)):
+def seed_demo_data(current_user: AuthenticatedUser = Depends(get_current_user)):
     supabase = get_supabase_client()
-    uid = user_id or get_settings().demo_user_id
+    uid = current_user.id
 
     supabase.table("profiles").upsert(
         {
             "id": uid,
-            "display_name": "Demo Builder (Lahore)",
+            "display_name": current_user.display_name,
             "daily_calorie_target": 2000,
             "daily_protein_g": 90,
             "daily_carbs_g": 230,

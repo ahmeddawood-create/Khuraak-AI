@@ -1,8 +1,9 @@
 from datetime import datetime, timedelta, timezone
 from typing import Optional
 import uuid
-from fastapi import APIRouter, File, Form, HTTPException, Query, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
 from app.agents.meal_analyzer import analyze_meal_multimodal
+from app.auth import AuthenticatedUser, get_current_user
 from app.db import get_supabase_client
 from app.schemas import (
     LoggedMealRecord,
@@ -20,6 +21,7 @@ async def analyze_meal(
     text_input: Optional[str] = Form(default=None),
     image: Optional[UploadFile] = File(default=None),
     audio: Optional[UploadFile] = File(default=None),
+    current_user: AuthenticatedUser = Depends(get_current_user),
 ):
     image_bytes = await image.read() if image else None
     image_mime = image.content_type if image else None
@@ -43,13 +45,13 @@ async def analyze_meal(
 
 @router.post("/upload-image")
 async def upload_meal_image(
-    user_id: str = Form(...),
     image: UploadFile = File(...),
+    current_user: AuthenticatedUser = Depends(get_current_user),
 ):
     supabase = get_supabase_client()
     raw = await image.read()
     ext = (image.filename or "meal.jpg").split(".")[-1]
-    path = f"{user_id}/{uuid.uuid4()}.{ext}"
+    path = f"{current_user.id}/{uuid.uuid4()}.{ext}"
     supabase.storage.from_("meal-images").upload(
         path=path,
         file=raw,
@@ -60,11 +62,14 @@ async def upload_meal_image(
 
 
 @router.post("/commit")
-def commit_meal(payload: MealCommitRequest):
+def commit_meal(
+    payload: MealCommitRequest,
+    current_user: AuthenticatedUser = Depends(get_current_user),
+):
     supabase = get_supabase_client()
 
-    # Ensure profile exists for guest/demo or first-time users
-    supabase.table("profiles").upsert({"id": payload.user_id}, on_conflict="id").execute()
+    # Ensure profile exists for first-time users
+    supabase.table("profiles").upsert({"id": current_user.id}, on_conflict="id").execute()
 
     totals = {
         "total_calories": round(sum(i.calories * i.multiplier for i in payload.items), 1),
@@ -78,7 +83,7 @@ def commit_meal(payload: MealCommitRequest):
     }
 
     meal_row = {
-        "user_id": payload.user_id,
+        "user_id": current_user.id,
         "meal_type": payload.meal_type,
         "input_mode": payload.input_mode,
         "raw_input": payload.raw_input,
@@ -115,13 +120,16 @@ def commit_meal(payload: MealCommitRequest):
 
 
 @router.delete("/{meal_id}")
-def delete_meal(meal_id: str, user_id: str = Query(...)):
+def delete_meal(
+    meal_id: str,
+    current_user: AuthenticatedUser = Depends(get_current_user),
+):
     supabase = get_supabase_client()
     res = (
         supabase.table("meals")
         .delete()
         .eq("id", meal_id)
-        .eq("user_id", user_id)
+        .eq("user_id", current_user.id)
         .execute()
     )
     if not res.data:
@@ -130,12 +138,15 @@ def delete_meal(meal_id: str, user_id: str = Query(...)):
 
 
 @router.get("/recent")
-def get_recent_meals(user_id: str = Query(...), limit: int = Query(default=15, le=50)):
+def get_recent_meals(
+    limit: int = Query(default=15, le=50),
+    current_user: AuthenticatedUser = Depends(get_current_user),
+):
     supabase = get_supabase_client()
     res = (
         supabase.table("meals")
         .select("*, meal_items(*)")
-        .eq("user_id", user_id)
+        .eq("user_id", current_user.id)
         .order("logged_at", desc=True)
         .limit(limit)
         .execute()
@@ -176,7 +187,10 @@ def group_meals_by_day(meals: list[dict], days: int = 7) -> WeeklyMealLogRespons
 
 
 @router.get("/week", response_model=WeeklyMealLogResponse)
-def get_weekly_meal_log(user_id: str = Query(...), days: int = Query(default=7, ge=1, le=30)):
+def get_weekly_meal_log(
+    days: int = Query(default=7, ge=1, le=30),
+    current_user: AuthenticatedUser = Depends(get_current_user),
+):
     supabase = get_supabase_client()
     start_date = datetime.now(timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0) - timedelta(
         days=days - 1
@@ -184,7 +198,7 @@ def get_weekly_meal_log(user_id: str = Query(...), days: int = Query(default=7, 
     res = (
         supabase.table("meals")
         .select("*, meal_items(*)")
-        .eq("user_id", user_id)
+        .eq("user_id", current_user.id)
         .gte("logged_at", start_date.isoformat())
         .order("logged_at", desc=False)
         .execute()

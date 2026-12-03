@@ -6,6 +6,7 @@ from google.genai import _transformers as genai_transformers
 from app.agents.gap_analyst import _build_supabase_tools
 from app.agents.meal_analyzer import analyze_meal_multimodal
 from app.agents.meal_planner import GeneratedPlanPayload
+from app.auth import AuthenticatedUser
 from app.main import health
 from app.routers.analytics import aggregate_heatmap
 from app.routers.meals import delete_meal, group_meals_by_day
@@ -165,7 +166,8 @@ def test_delete_meal_removes_matching_user_meal(monkeypatch):
     rows = [{"id": "meal-1", "user_id": "user-1"}, {"id": "meal-2", "user_id": "user-2"}]
     monkeypatch.setattr("app.routers.meals.get_supabase_client", lambda: _FakeSupabase(rows))
 
-    result = delete_meal(meal_id="meal-1", user_id="user-1")
+    user_1 = AuthenticatedUser(id="user-1", email="u1@example.com", display_name="User 1")
+    result = delete_meal(meal_id="meal-1", current_user=user_1)
     assert result == {"deleted": True, "meal_id": "meal-1"}
     assert [r["id"] for r in rows] == ["meal-2"]
 
@@ -174,7 +176,8 @@ def test_delete_meal_raises_404_when_missing_or_other_user(monkeypatch):
     rows = [{"id": "meal-2", "user_id": "user-2"}]
     monkeypatch.setattr("app.routers.meals.get_supabase_client", lambda: _FakeSupabase(rows))
 
+    user_1 = AuthenticatedUser(id="user-1", email="u1@example.com", display_name="User 1")
     with pytest.raises(HTTPException) as exc:
-        delete_meal(meal_id="meal-2", user_id="user-1")
+        delete_meal(meal_id="meal-2", current_user=user_1)
     assert exc.value.status_code == 404
     assert len(rows) == 1

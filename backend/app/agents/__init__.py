@@ -59,6 +59,13 @@ def generate_content_with_retry(
     sleep_fn: Callable[[float], None] = time.sleep,
 ):
     """Call Gemini generate_content with exponential backoff on 503 UNAVAILABLE."""
+    if getattr(config, "thinking_config", None) is None:
+        thinking_config = (
+            types.ThinkingConfig(thinking_budget=0)
+            if "gemini-2.5" in model.lower()
+            else types.ThinkingConfig(thinking_level=types.ThinkingLevel.MINIMAL)
+        )
+        config = config.model_copy(update={"thinking_config": thinking_config})
     attempts = max(1, max_retries + 1)
     for attempt in range(attempts):
         try:

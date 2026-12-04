@@ -1,7 +1,13 @@
 from typing import Optional
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, Field
-from app.auth import AuthenticatedUser, _extract_display_name, get_current_user
+from app.auth import (
+    AuthenticatedUser,
+    _extract_display_name,
+    create_demo_tokens,
+    get_current_user,
+    verify_demo_token,
+)
 from app.config import get_settings
 from app.db import get_supabase_client
 from app.routers.demo import seed_demo_meals_for_user
@@ -207,6 +213,16 @@ def login(payload: LoginRequest):
 
 @router.post("/refresh", response_model=AuthResponse)
 def refresh_session(payload: RefreshRequest):
+    demo_user = verify_demo_token(payload.refresh_token, "khuraak_demo_refresh")
+    if demo_user is not None:
+        access_token, refresh_token = create_demo_tokens(demo_user.email, demo_user.display_name)
+        return AuthResponse(
+            access_token=access_token,
+            refresh_token=refresh_token,
+            user=demo_user,
+            requires_email_confirmation=False,
+        )
+
     supabase = get_supabase_client()
     try:
         res = supabase.auth.refresh_session(payload.refresh_token)
@@ -325,20 +341,22 @@ def demo_login():
                     )
                     user_obj = getattr(sign_up_res, "user", None)
                     session_obj = getattr(sign_up_res, "session", None)
-                except Exception as sign_up_err:
-                    raise HTTPException(
-                        status_code=400,
-                        detail=f"Demo login unavailable: {sign_up_err}",
-                    )
+                except Exception:
+                    user_obj = None
+                    session_obj = None
 
-    if not user_obj or not session_obj or not getattr(session_obj, "access_token", None):
-        raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="Demo account could not start an active session automatically. Please register or log in manually.",
-        )
+    if user_obj and session_obj and getattr(session_obj, "access_token", None):
+        user_id = str(user_obj.id)
+        resolved_name = _extract_display_name(user_obj)
+        access_token = session_obj.access_token
+        refresh_token = getattr(session_obj, "refresh_token", None)
+        resolved_email = str(getattr(user_obj, "email", email) or email)
+    else:
+        user_id = settings.demo_user_id
+        resolved_name = display_name
+        resolved_email = email
+        access_token, refresh_token = create_demo_tokens(resolved_email, resolved_name)
 
-    user_id = str(user_obj.id)
-    resolved_name = _extract_display_name(user_obj)
     _ensure_profile_exists(supabase, user_id, resolved_name)
 
     existing_meals = (
@@ -348,11 +366,11 @@ def demo_login():
         seed_demo_meals_for_user(supabase, user_id, resolved_name)
 
     return AuthResponse(
-        access_token=session_obj.access_token,
-        refresh_token=getattr(session_obj, "refresh_token", None),
+        access_token=access_token,
+        refresh_token=refresh_token,
         user=AuthenticatedUser(
             id=user_id,
-            email=str(getattr(user_obj, "email", email) or email),
+            email=resolved_email,
             display_name=resolved_name,
         ),
         requires_email_confirmation=False,

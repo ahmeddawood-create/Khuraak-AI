@@ -2,8 +2,18 @@ from types import SimpleNamespace
 from fastapi import HTTPException
 import pytest
 from app.auth import AuthenticatedUser, get_current_user
+from app.config import get_settings
 from app.main import app
-from app.routers.auth import LoginRequest, RegisterRequest, demo_login, get_me, login, register
+from app.routers.auth import (
+    LoginRequest,
+    RefreshRequest,
+    RegisterRequest,
+    demo_login,
+    get_me,
+    login,
+    refresh_session,
+    register,
+)
 from app.routers.demo import seed_demo_data
 from app.routers.meals import delete_meal, get_recent_meals
 from app.routers.planner import swap_planned_meal, update_grocery_list
@@ -330,10 +340,11 @@ def test_demo_login_creates_and_seeds_once(fake_supabase):
 
 
 def test_demo_login_confirms_preexisting_unconfirmed_demo_user(fake_supabase):
+    demo_email = get_settings().demo_email
     # Simulate a pre-existing unconfirmed demo user with a stale password
     fake_supabase.auth.admin.create_user(
         {
-            "email": "demo@khuraak.ai",
+            "email": demo_email,
             "password": "OldPassword123!",
             "email_confirm": False,
             "user_metadata": {"display_name": "Old Name"},
@@ -342,5 +353,76 @@ def test_demo_login_confirms_preexisting_unconfirmed_demo_user(fake_supabase):
     res = demo_login()
     assert res.access_token
     assert res.user is not None
-    assert res.user.email == "demo@khuraak.ai"
+    assert res.user.email == demo_email
     assert len(fake_supabase.tables["meals"]) == 20
+
+
+def test_demo_login_falls_back_to_signup_when_admin_forbidden(fake_supabase, monkeypatch):
+    demo_email = get_settings().demo_email
+    assert demo_email.endswith("@gmail.com")
+
+    def forbidden_create_user(_attrs):
+        raise Exception("User not allowed")
+
+    def fake_sign_up(payload):
+        assert payload["email"] == demo_email
+        user_obj = SimpleNamespace(
+            id="demo-anon-user",
+            email=payload["email"],
+            user_metadata=payload.get("options", {}).get("data", {}),
+        )
+        return SimpleNamespace(
+            user=user_obj,
+            session=SimpleNamespace(access_token="token-for-demo-anon-user", refresh_token="refresh-demo"),
+        )
+
+    monkeypatch.setattr(fake_supabase.auth.admin, "create_user", forbidden_create_user)
+    monkeypatch.setattr(fake_supabase.auth, "sign_up", fake_sign_up, raising=False)
+
+    res = demo_login()
+    assert res.access_token == "token-for-demo-anon-user"
+    assert res.user is not None
+    assert res.user.email == demo_email
+    assert len(fake_supabase.tables["meals"]) == 20
+
+
+def test_demo_login_falls_back_to_signed_demo_session_when_confirmation_required(
+    fake_supabase, monkeypatch
+):
+    demo_settings = get_settings()
+
+    def forbidden_create_user(_attrs):
+        raise Exception("User not allowed")
+
+    def unconfirmed_sign_up(payload):
+        user_obj = SimpleNamespace(
+            id="pending-user",
+            email=payload["email"],
+            user_metadata=payload.get("options", {}).get("data", {}),
+        )
+        return SimpleNamespace(user=user_obj, session=None)
+
+    monkeypatch.setattr(fake_supabase.auth.admin, "create_user", forbidden_create_user)
+    monkeypatch.setattr(fake_supabase.auth, "sign_up", unconfirmed_sign_up, raising=False)
+
+    res = demo_login()
+    assert res.access_token
+    assert res.refresh_token
+    assert res.user is not None
+    assert res.user.id == demo_settings.demo_user_id
+    assert len(fake_supabase.tables["meals"]) == 20
+
+    # Access token resolves via get_current_user
+    resolved = get_current_user(authorization=f"Bearer {res.access_token}")
+    assert resolved.id == demo_settings.demo_user_id
+
+    # Refresh token cannot be used as an access token
+    with pytest.raises(HTTPException) as exc:
+        get_current_user(authorization=f"Bearer {res.refresh_token}")
+    assert exc.value.status_code == 401
+
+    # Refresh token issues a fresh session via refresh_session
+    refreshed = refresh_session(RefreshRequest(refresh_token=res.refresh_token))
+    assert refreshed.access_token
+    assert refreshed.user is not None
+    assert refreshed.user.id == demo_settings.demo_user_id

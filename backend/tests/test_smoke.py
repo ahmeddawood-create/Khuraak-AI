@@ -1,7 +1,6 @@
 from datetime import datetime, timedelta, timezone
-import io
 from types import SimpleNamespace
-from fastapi import HTTPException, UploadFile
+from fastapi import HTTPException
 from google.genai import _transformers as genai_transformers
 from google.genai import errors as genai_errors
 from google.genai import types
@@ -390,8 +389,25 @@ def test_validate_gemini_json_guards_none_text():
     assert exc.value.status_code == 502
 
 
-@pytest.mark.anyio
-async def test_upload_meal_image_enforces_mime_and_size_limits(monkeypatch):
+def _run_coro(coro):
+    try:
+        coro.send(None)
+    except StopIteration as stop:
+        return stop.value
+    raise AssertionError("Coroutine yielded unexpectedly")
+
+
+class _FakeUploadFile:
+    def __init__(self, filename: str, content_type: str, data: bytes):
+        self.filename = filename
+        self.content_type = content_type
+        self._data = data
+
+    async def read(self, size: int = -1) -> bytes:
+        return self._data if size < 0 else self._data[:size]
+
+
+def test_upload_meal_image_enforces_mime_and_size_limits(monkeypatch):
     uploaded: list[dict] = []
 
     class _FakeBucket:
@@ -412,39 +428,39 @@ async def test_upload_meal_image_enforces_mime_and_size_limits(monkeypatch):
     )
     user = AuthenticatedUser(id="user-1", email="u1@example.com", display_name="User 1")
 
-    bad_mime = UploadFile(
+    bad_mime = _FakeUploadFile(
         filename="xss.svg",
-        file=io.BytesIO(b"<svg></svg>"),
-        headers={"content-type": "image/svg+xml"},
+        content_type="image/svg+xml",
+        data=b"<svg></svg>",
     )
     with pytest.raises(HTTPException) as mime_exc:
-        await upload_meal_image(image=bad_mime, current_user=user)
+        _run_coro(upload_meal_image(image=bad_mime, current_user=user))
     assert mime_exc.value.status_code == 415
 
-    empty_file = UploadFile(
+    empty_file = _FakeUploadFile(
         filename="empty.jpg",
-        file=io.BytesIO(b""),
-        headers={"content-type": "image/jpeg"},
+        content_type="image/jpeg",
+        data=b"",
     )
     with pytest.raises(HTTPException) as empty_exc:
-        await upload_meal_image(image=empty_file, current_user=user)
+        _run_coro(upload_meal_image(image=empty_file, current_user=user))
     assert empty_exc.value.status_code == 400
 
-    oversized = UploadFile(
+    oversized = _FakeUploadFile(
         filename="huge.jpg",
-        file=io.BytesIO(b"x" * (MAX_IMAGE_UPLOAD_BYTES + 1)),
-        headers={"content-type": "image/jpeg"},
+        content_type="image/jpeg",
+        data=b"x" * (MAX_IMAGE_UPLOAD_BYTES + 1),
     )
     with pytest.raises(HTTPException) as size_exc:
-        await upload_meal_image(image=oversized, current_user=user)
+        _run_coro(upload_meal_image(image=oversized, current_user=user))
     assert size_exc.value.status_code == 413
 
-    valid_png = UploadFile(
+    valid_png = _FakeUploadFile(
         filename="malicious.html",
-        file=io.BytesIO(b"\x89PNG\r\n\x1a\nfake-png-body"),
-        headers={"content-type": "image/png"},
+        content_type="image/png",
+        data=b"\x89PNG\r\n\x1a\nfake-png-body",
     )
-    res = await upload_meal_image(image=valid_png, current_user=user)
+    res = _run_coro(upload_meal_image(image=valid_png, current_user=user))
     assert res["image_url"].endswith(".png")
     assert len(uploaded) == 1
     assert uploaded[0]["path"].startswith("user-1/")

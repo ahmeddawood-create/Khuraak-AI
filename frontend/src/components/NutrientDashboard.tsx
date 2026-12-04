@@ -27,6 +27,7 @@ export function NutrientDashboard({ userId, refreshKey, onMealLogged }: Props) {
   const [loggedFixMsg, setLoggedFixMsg] = useState<string | null>(null);
   const [gapExplain, setGapExplain] = useState<ExplainGapResponse | null>(null);
   const [gapLoading, setGapLoading] = useState(false);
+  const [gapError, setGapError] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -107,11 +108,14 @@ export function NutrientDashboard({ userId, refreshKey, onMealLogged }: Props) {
 
   const handleCellClick = async (nutrientLabel: string, date: string) => {
     setGapLoading(true);
+    setGapError(null);
     setError(null);
     try {
       setGapExplain(await explainNutrientGap(userId, nutrientLabel, date));
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Gap analysis failed");
+      const msg = err instanceof Error ? err.message : "Gap analysis failed";
+      setGapError(msg);
+      setError(msg);
     } finally {
       setGapLoading(false);
     }
@@ -171,7 +175,7 @@ export function NutrientDashboard({ userId, refreshKey, onMealLogged }: Props) {
             <div className="mt-4 flex items-center gap-2 rounded-2xl border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs text-amber-900">
               <AlertTriangle className="h-4 w-4 shrink-0 text-amber-600" />
               Weekly Desi Deficiency Radar: Low in{" "}
-              <span className="font-semibold">{heatmap.low_nutrients.join(", ")}</span>. Click any red cell below for local fixes.
+              <span className="font-semibold">{heatmap.low_nutrients.map((n) => n.trim()).join(", ")}</span>. Click any red cell below for local fixes.
             </div>
           )}
         </div>
@@ -297,11 +301,15 @@ export function NutrientDashboard({ userId, refreshKey, onMealLogged }: Props) {
         </table>
       </div>
 
-      {(gapLoading || gapExplain) && (
+      {(gapLoading || gapError || gapExplain) && (
         <div className="rounded-3xl border border-amber-200 bg-white p-6 shadow-sm">
           {gapLoading ? (
             <div className="flex items-center gap-2 text-sm text-stone-600">
               <Loader2 className="h-4 w-4 animate-spin text-orange-600" /> Diagnosing gap from your past meals...
+            </div>
+          ) : gapError ? (
+            <div className="flex items-center gap-2 text-sm text-red-700">
+              <AlertTriangle className="h-4 w-4 shrink-0 text-red-600" /> {gapError}
             </div>
           ) : (
             gapExplain && (
